@@ -28,6 +28,68 @@ describe('evalTextBlockRect', () => {
   })
 })
 
+describe('evalTextBlockRect 内部边距', () => {
+  /** rectangle 块基准 (10,0)-(86,54)：w=76 h=54 */
+  const block = () => makeElement().textBlock[0]!
+
+  it('缺省/全 0 边距保持 schema 原矩形', () => {
+    expect(evalTextBlockRect(block(), 96, 54, { top: 0, right: 0, bottom: 0, left: 0 })).toEqual({
+      x: 10,
+      y: 0,
+      w: 76,
+      h: 54,
+    })
+  })
+
+  it('四边内缩：起点右移下移，宽高各减两侧之和', () => {
+    expect(evalTextBlockRect(block(), 96, 54, { top: 6, right: 4, bottom: 8, left: 12 })).toEqual({
+      x: 22,
+      y: 6,
+      w: 60,
+      h: 40,
+    })
+  })
+
+  it('负边距外扩：起点外移、宽高放大（文字允许压到描边）', () => {
+    expect(evalTextBlockRect(block(), 96, 54, { top: -5, right: -5, bottom: -5, left: -5 })).toEqual({
+      x: 5,
+      y: -5,
+      w: 86,
+      h: 64,
+    })
+  })
+
+  it('边距之和超过块尺寸：按比例收敛到 0，不出现负宽高', () => {
+    const r = evalTextBlockRect(block(), 96, 54, { top: 0, right: 50, bottom: 60, left: 50 })
+    expect(r).toEqual({ x: 48, y: 0, w: 0, h: 0 })
+  })
+})
+
+describe('hitTextBlock 内部边距', () => {
+  it('内缩后块外区域仍命中（多块兜底最近块 / 单块返回 0）', () => {
+    const base = makeElement()
+    const el: ElementInstance = { ...base, textPadding: { top: 20, right: 20, bottom: 20, left: 20 } }
+    expect(hitTextBlock(el, 150, 135)).toBe(0)
+  })
+
+  it('多块 + 边距：块间隙按内缩后的中心就近归属', () => {
+    const base = makeElement()
+    const el: ElementInstance = {
+      ...base,
+      textPadding: { top: 0, right: 10, bottom: 0, left: 0 },
+      textBlock: [
+        { position: { x: 0, y: 0, w: 50, h: 70 }, text: '' },
+        { position: { x: 50, y: 0, w: 50, h: 70 }, text: '' },
+      ],
+    }
+    // 右边距 10 → 块 0 为 x∈[0,40]（中心 20）、块 1 为 x∈[50,90]（中心 70）
+    expect(hitTextBlock(el, 100 + 55, 135)).toBe(1)
+    // 间隙点 x=48：距块 1 中心更近 → 就近归块 1
+    expect(hitTextBlock(el, 100 + 48, 135)).toBe(1)
+    expect(hitTextBlock(el, 100 + 25, 135)).toBe(0)
+  })
+})
+
 describe('hitTextBlock', () => {
   it('命中块内点返回 0', () => {
     const el = makeElement()

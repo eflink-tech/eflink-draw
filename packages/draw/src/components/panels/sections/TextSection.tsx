@@ -1,6 +1,6 @@
-// 文本组：字体/字号/颜色/B/I/U/水平对齐/垂直对齐（图形作用于 fontStyle；连线作用于 linker.fontStyle）
+// 文本组：字体/字号/颜色/B/I/U/水平对齐/垂直对齐/内部边距（图形作用于 fontStyle+textPadding；连线作用于 linker.fontStyle）
 import { useI18n } from '@eflink-tech/office-kit'
-import type { ElementInstance, FontStyle, LinkerInstance } from '@/types'
+import type { ElementInstance, FontStyle, LinkerInstance, TextPadding } from '@/types'
 import { DEFAULT_FONT_SIZE, isLinker } from '@/types'
 import { ColorButton } from '@/components/common/ColorPicker'
 import { applyFontPatch, applyLinkerPatch, applyShapePatch, effectiveFont, linkerFont } from '@/core/editor/styleOps'
@@ -15,7 +15,7 @@ const V_ALIGN_KEYS = ['draw.prop.alignTop', 'draw.prop.alignMiddle', 'draw.prop.
 export function TextSection({ first }: { first: ElementInstance | LinkerInstance }) {
   const { t } = useI18n()
   const linkerMode = isLinker(first)
-  // 连线无对齐概念（恒居中）→ 隐藏对齐两行；
+  // 连线无对齐概念（恒居中）、无包围盒可内缩 → 对齐与内部边距四行仅图形显示；
   // 泳道族：当前文字目标（标题/二级标题）有块级覆盖时回显合并值
   const font: FontStyle = linkerMode ? linkerFont(first) : effectiveFont(first)
 
@@ -24,6 +24,36 @@ export function TextSection({ first }: { first: ElementInstance | LinkerInstance
     applyShapePatch((el) => applyFontPatch(el, patch))
     applyLinkerPatch((l) => ({ fontStyle: { ...linkerFont(l), ...patch } }))
   }
+
+  // 内部边距：图形级 textPadding，对每块 textBlock 的求值矩形再内缩（渲染/编辑/命中同一口径）。
+  // 四边全 0 → 写 undefined 清字段，避免给无内边距的图形塞冗余数据。
+  const pad: TextPadding = {
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    ...(linkerMode ? undefined : first.textPadding),
+  }
+  const patchPad = (key: keyof TextPadding, v: number): void => {
+    applyShapePatch((el) => {
+      const base: TextPadding = { top: 0, right: 0, bottom: 0, left: 0, ...el.textPadding }
+      base[key] = v
+      const blank = !base.top && !base.right && !base.bottom && !base.left
+      return { textPadding: blank ? undefined : base }
+    })
+  }
+  const padField = (key: keyof TextPadding, tipKey: string) => (
+    <NumField
+      value={Math.round(pad[key])}
+      min={-60}
+      max={400}
+      step={1}
+      live
+      title={t(tipKey)}
+      className="w-16"
+      onCommit={(v) => patchPad(key, v)}
+    />
+  )
 
   return (
     <Section title={t('draw.prop.section.text')}>
@@ -109,6 +139,18 @@ export function TextSection({ first }: { first: ElementInstance | LinkerInstance
                   onClick={() => patchFont({ vAlign: a })}
                 />
               ))}
+            </div>
+          </Row>
+          <Row label={t('draw.prop.paddingTB')}>
+            <div className="flex items-center gap-2">
+              {padField('top', 'draw.prop.padTop')}
+              {padField('bottom', 'draw.prop.padBottom')}
+            </div>
+          </Row>
+          <Row label={t('draw.prop.paddingLR')}>
+            <div className="flex items-center gap-2">
+              {padField('left', 'draw.prop.padLeft')}
+              {padField('right', 'draw.prop.padRight')}
             </div>
           </Row>
         </>

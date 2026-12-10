@@ -380,25 +380,25 @@ describe('measureDistance', () => {
 })
 
 // ═══════════════════════════════════════════
-// 关键语义：吸附目标图形上"距连线另一端最近"的锚点，
-// 而非距鼠标最近 —— 决定箭头驶入方向。
+// 关键语义：落点以鼠标位置为准，只有精确点中锚点（7px）才吸到节点；
+// 图形内部任意位置均可落点并附着该图形。
 // ═══════════════════════════════════════════
 describe('snapLinkerEndpoint', () => {
-  it('鼠标在目标图形内：吸附距另一端（上方）最近的锚点 = 顶部锚点（箭头向下驶入）', () => {
-    const target = shape(100, 300, 100, 60) // 目标图形 y: 300..360
+  it('鼠标在目标图形内：落在鼠标位置并附着该图形（内向角取连线驶入方向）', () => {
+    const target = shape(100, 300, 100, 60) // 目标图形 y: 300..360，中心 (150,330)
     const other = shape(100, 100, 100, 60) // 源图形在上方
     const r = snapLinkerEndpoint({
       shapes: [other, target],
       hitShapeId: target.id,
       worldX: 150,
-      worldY: 340, // 鼠标在目标下半部（距底部锚点更近）
+      worldY: 340, // 图形内部深处（距边 >12px），非锚点
       scale: 1,
       otherEnd: { id: other.id, x: 150, y: 160 }, // 源的下锚点
     })
-    // 必须选顶部锚点（而非距鼠标最近的底部锚点）
-    expect(r.endpoint).toMatchObject({ id: target.id, x: 150, y: 300 })
-    expect(r.endpoint.angle).toBeCloseTo(Math.PI / 2, 10) // 内向朝下 → 箭头向下
-    expect(r.snapAnchor).toEqual({ x: 150, y: 300 })
+    expect(r.endpoint).toMatchObject({ id: target.id, x: 150, y: 340 })
+    // 驶入方向 = 另一端 (150,160) → 落点 (150,340)，向下 → π/2（折线直接接住落点，不绕到图形另一侧）
+    expect(r.endpoint.angle).toBeCloseTo(Math.PI / 2, 10)
+    expect(r.snapAnchor).toEqual({ x: 150, y: 340 })
   })
 
   it('鼠标 7px 内命中具体锚点时直接选中该锚点（精确指定连接点）', () => {
@@ -620,7 +620,23 @@ describe('snapLinkerEndpoint', () => {
     expect(r.endpoint).toMatchObject({ id: target.id, x: 130, y: 300 })
   })
 
-  it('轮廓带外（图形内部深处）→ 仍走面向另一端最近锚点（旧行为不变）', () => {
+  it('两端落点重合 → 驶入方向未定义，内向角回退为指向图形中心', () => {
+    const target = shape(100, 300, 100, 60) // 中心 (150,330)
+    const other = shape(100, 100, 100, 60)
+    const r = snapLinkerEndpoint({
+      shapes: [other, target],
+      hitShapeId: target.id,
+      worldX: 150,
+      worldY: 340,
+      scale: 1,
+      otherEnd: { id: other.id, x: 150, y: 340 }, // 与落点重合
+    })
+    expect(r.endpoint).toMatchObject({ id: target.id, x: 150, y: 340 })
+    // 落点 (150,340) 指向中心 (150,330) → 内向朝上 3π/2
+    expect(r.endpoint.angle).toBeCloseTo((Math.PI / 2) * 3, 10)
+  })
+
+  it('轮廓带外（图形内部深处）→ 落在鼠标位置并附着该图形', () => {
     const target = shape(100, 300, 100, 60)
     const other = shape(100, 100, 100, 60)
     const r = snapLinkerEndpoint({
@@ -631,7 +647,8 @@ describe('snapLinkerEndpoint', () => {
       scale: 1,
       otherEnd: { id: other.id, x: 150, y: 160 },
     })
-    expect(r.endpoint).toMatchObject({ id: target.id, x: 150, y: 300 }) // 顶部锚点
+    expect(r.endpoint).toMatchObject({ id: target.id, x: 150, y: 340 })
+    expect(r.snapAnchor).toEqual({ x: 150, y: 340 })
   })
 
   it('轮廓带不吸另一端宿主图形（避免自连）', () => {
@@ -647,39 +664,8 @@ describe('snapLinkerEndpoint', () => {
     expect(r.endpoint.id).toBeNull()
   })
 
-  // 创建口径（preferAnchors）：落点优先图形锚点（节点），不落成任意轮廓点
-  it('preferAnchors：悬停图形内部 → 吸附距另一端最近的锚点（非轮廓点）', () => {
-    const target = shape(100, 300, 100, 60)
-    const other = shape(100, 100, 100, 60)
-    const r = snapLinkerEndpoint({
-      shapes: [other, target],
-      hitShapeId: target.id,
-      worldX: 130, // 顶边 30% 处（非锚点）
-      worldY: 340,
-      scale: 1,
-      otherEnd: { id: other.id, x: 150, y: 160 },
-      preferAnchors: true,
-    })
-    expect(r.endpoint).toMatchObject({ id: target.id, x: 150, y: 300 }) // 顶部锚点
-    expect(r.snapAnchor).toEqual({ x: 150, y: 300 })
-  })
-
-  it('preferAnchors：轮廓带内 → 也吸附该图形距另一端最近的锚点', () => {
-    const target = shape(100, 300, 100, 60)
-    const other = shape(100, 100, 100, 60)
-    const r = snapLinkerEndpoint({
-      shapes: [other, target],
-      hitShapeId: null,
-      worldX: 130, // 顶边 30% 处
-      worldY: 308, // 轮廓带内（≤12px）
-      scale: 1,
-      otherEnd: { id: other.id, x: 150, y: 160 },
-      preferAnchors: true,
-    })
-    expect(r.endpoint).toMatchObject({ id: target.id, x: 150, y: 300 })
-  })
-
-  it('preferAnchors：落在另一端所属图形上 → 脱附为自由点', () => {
+  // 创建口径与端点微调同一口径：落点跟随鼠标，不再强制吸到锚点
+  it('落在另一端所属图形上 → 脱附为自由点', () => {
     const el = shape(100, 100, 100, 60)
     const r = snapLinkerEndpoint({
       shapes: [el],
@@ -688,7 +674,6 @@ describe('snapLinkerEndpoint', () => {
       worldY: 120,
       scale: 1,
       otherEnd: { id: el.id, x: 150, y: 100 },
-      preferAnchors: true,
     })
     expect(r.endpoint).toEqual({ id: null, x: 130, y: 120, angle: null })
   })

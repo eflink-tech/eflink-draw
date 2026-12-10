@@ -67,6 +67,41 @@ describe('snapLine', () => {
   })
 })
 
+// 关键语义：移动时顶/中/底（左/中/右）对齐线同时显示，吸附修正仍只用优先级最高的一条
+describe('snapLine 多条参考线', () => {
+  it('等高同位置图形：顶/中/底三条水平线同时命中', () => {
+    const other = rect(300, 100) // 顶 100 / 中 130 / 底 160
+    const t: Rect = { x: 50, y: 101, w: 120, h: 60 } // 顶 101 / 中 131 / 底 161，均在 2px 带内
+    const res = snapLine(t, ['t'], [other])
+    expect(res.h).toEqual({ type: 'middle', y: 130 })
+    expect(res.hLines).toEqual([100, 130, 160])
+  })
+
+  it('不同图形命中同一位置时去重，且按升序返回', () => {
+    const a = rect(300, 100)
+    const b = rect(500, 100.4) // 顶 100.4 / 中 130.4 / 底 160.4，与 a 的三线重合在带内
+    const t: Rect = { x: 50, y: 100, w: 120, h: 60 }
+    const res = snapLine(t, ['t'], [a, b])
+    expect(res.hLines).toEqual([100, 130, 160])
+  })
+
+  it('水平方向同样收集左/中/右三条垂直线', () => {
+    const other = rect(300, 100) // 左 300 / 中 360 / 右 420
+    const t: Rect = { x: 300, y: 500, w: 120, h: 60 }
+    const res = snapLine(t, ['t'], [other])
+    expect(res.v).toEqual({ type: 'center', x: 360 })
+    expect(res.vLines).toEqual([300, 360, 420])
+  })
+
+  it('无命中时参考线为空数组', () => {
+    const other = rect(300, 100)
+    const t: Rect = { x: 50, y: 500, w: 100, h: 60 }
+    const res = snapLine(t, ['t'], [other])
+    expect(res.hLines).toEqual([])
+    expect(res.vLines).toEqual([])
+  })
+})
+
 describe('snapLinkerLine', () => {
   it('自由端靠近图形边时吸附', () => {
     const other = rect(300, 100) // 左边 300，顶边 100

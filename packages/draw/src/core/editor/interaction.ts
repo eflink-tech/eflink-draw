@@ -4,6 +4,7 @@ import type { ElementInstance, LinkerInstance } from '@/types'
 import { DEFAULT_LINE_WIDTH, isLinker } from '@/types'
 import { useEditorStore } from '@/store/editorStore'
 import { traceActions } from '@/core/utils/pathActions'
+import { rotatedRectBounds } from '@/core/editor/contentBounds'
 import type { ShapeRect } from './linker'
 
 /** stage 绝对坐标 → 世界坐标 */
@@ -85,6 +86,9 @@ function getHitCtx(): CanvasRenderingContext2D | null {
  * 相比 Konva stage.getAllIntersections（对每个 listening 节点做命中画布像素回读），
  * 只遍历图形本体且无 GPU→CPU 回读，拖线期间每帧调用也保持轻量。
  *
+ * zindex 相同时先反转再稳定排序：文档顺序靠后者（= 画布上后绘制、视觉最上层）优先，
+ * 与 Canvas 的渲染顺序一致（否则并列时会命中压在下面的那个图形）。
+ *
  * container 兜底：attribute.container === true 的图形（braces/parentheses/backArrow 等
  * 装饰性路径，可能由不连续的路径段组成）跳过 isPointInPath，直接用 AABB 命中。
  */
@@ -93,7 +97,7 @@ export function hitElementAtPoint(
   wx: number,
   wy: number,
 ): string | null {
-  const sorted = [...elements].sort((a, b) => b.props.zindex - a.props.zindex)
+  const sorted = [...elements].reverse().sort((a, b) => b.props.zindex - a.props.zindex)
   // 惰性获取 ctx：container 图形无需 isPointInPath，在无 canvas 环境（SSR/测试）也能命中
   let ctx: CanvasRenderingContext2D | null | undefined
   for (const el of sorted) {
@@ -131,19 +135,21 @@ export function allShapes(): ElementInstance[] {
   ) as ElementInstance[]
 }
 
+/**
+ * 框选命中：只选「完整落在框内」的图形（按旋转后的世界包围盒判断）。
+ * 曾用 AABB 相交检测，导致小图形叠在大图形上时，框住小图形会把底部大图形一起选中。
+ */
 export function getShapesByRange(
   elements: Record<string, ElementInstance | LinkerInstance>,
   rect: { x: number; y: number; w: number; h: number },
 ): string[] {
   const ids: string[] = []
+  const right = rect.x + rect.w
+  const bottom = rect.y + rect.h
   for (const el of Object.values(elements)) {
     if (isLinker(el)) continue
-    const ex = el.props.x
-    const ey = el.props.y
-    const ew = el.props.w
-    const eh = el.props.h
-    // AABB 交集检测
-    if (ex < rect.x + rect.w && ex + ew > rect.x && ey < rect.y + rect.h && ey + eh > rect.y) {
+    const b = rotatedRectBounds(el)
+    if (b.minX >= rect.x && b.maxX <= right && b.minY >= rect.y && b.maxY <= bottom) {
       ids.push(el.id)
     }
   }

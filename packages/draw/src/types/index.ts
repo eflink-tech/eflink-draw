@@ -94,6 +94,14 @@ export interface TextBlock {
   fontStyle?: Partial<FontStyle>
 }
 
+/** 图形文本内边距（世界坐标 px，负值 = 文本区外扩） */
+export interface TextPadding {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
 export interface Anchor {
   x: Dimension
   y: Dimension
@@ -201,6 +209,11 @@ export interface ElementInstance {
   path: PathDefinition[]
   fontStyle: FontStyle
   textBlock: TextBlock[]
+  /**
+   * 文本内边距：对每块 textBlock 的求值矩形再内缩（渲染/编辑/命中同一口径）。
+   * undefined = 无内缩，完全沿用 schema 的 position 表达式。
+   */
+  textPadding?: TextPadding
   anchors: Anchor[]
   /** 泳道图：泳道（列/行）数量（path/textBlock 由其重建） */
   laneCount?: number

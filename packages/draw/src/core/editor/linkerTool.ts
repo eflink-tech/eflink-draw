@@ -2,7 +2,7 @@
 // 模块级状态模式（同 panelDrag），与 Canvas 的 stage mousedown/mousemove/mouseup 联动：
 //   1. mousedown：resolveLinkerStart 解析起点（命中图形→锚点 7px 优先，否则轮廓最近点；
 //      空白/锁定→自由端点），置 linkerDraft（to 暂等于 from）
-//   2. mousemove：snapLinkerEndpoint 计算 to 端（吸附锚点/图形边/与另一端对齐），实时重算 points
+//   2. mousemove：snapLinkerEndpoint 计算 to 端（落鼠标位置/贴边吸附轮廓点/与另一端对齐），实时重算 points
 //   3. mouseup：双轴位移 ≤20px 视为误触不创建；否则 createLinkerInstance + getLinkerPoints
 //      + addLinker + 选中
 //
@@ -178,13 +178,11 @@ export function moveFreeLinker(
     worldY,
     scale: st.viewport.scale,
     otherEnd: from,
-    // 创建口径：落点默认吸附图形锚点（节点），而非任意轮廓点
-    preferAnchors: true,
     linkers,
     elements: st.document.elements,
     selfLinkerId: null,
   })
-  // 悬停图形显示锚点 / 吸附锚点大圆预览（与锚点拖拽一致；junction 吸附变醒目蓝）
+  // 悬停图形显示锚点 / 落点大圆预览（junction 吸附变醒目蓝）
   st.setHoveredId(hitShapeId)
   if (r.snapAnchor) {
     showEndpointPreview(

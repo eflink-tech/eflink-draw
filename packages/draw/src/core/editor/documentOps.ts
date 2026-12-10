@@ -40,6 +40,25 @@ function followEndpoint(
   }
 }
 
+/**
+ * 载入文档时把 zindex 归一化为互异的 0..n-1（保持当前叠放顺序）。
+ * 旧文档里图形 zindex 常全为 0，叠放只能靠对象键顺序兜底，而撤销/重做会把
+ * 恢复的元素追加到键序末尾，导致同 z 元素层级跳变；归一化后层级只由 zindex 决定。
+ */
+export function normalizeZIndex(
+  elements: DocumentData['elements'],
+): DocumentData['elements'] {
+  const sorted = Object.values(elements).sort((a, b) => a.props.zindex - b.props.zindex)
+  const out: DocumentData['elements'] = {}
+  sorted.forEach((el, i) => {
+    // 图形与连线的 props 是两套类型，分支只为让 TS 按各自联合成员收窄（运行时同构）
+    out[el.id] = isLinker(el)
+      ? { ...el, props: { ...el.props, zindex: i } }
+      : { ...el, props: { ...el.props, zindex: i } }
+  })
+  return out
+}
+
 /** 由元素表构造图形包围盒取值器（junction 解析重路由用） */
 export function rectGetterOf(
   elements: DocumentData['elements'],

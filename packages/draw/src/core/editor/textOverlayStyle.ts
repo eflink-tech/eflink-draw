@@ -43,7 +43,7 @@ export function layoutShapeTextBlock(
   const tb = el.textBlock[blockIndex]
   if (!tb) return null
   const { x, y, w, h, angle } = el.props
-  const blockRect = evalTextBlockRect(tb, w, h)
+  const blockRect = evalTextBlockRect(tb, w, h, el.textPadding)
   const anchorX = x + blockRect.x + blockRect.w / 2
   const anchorY = y + blockRect.y + blockRect.h / 2
   const screen = toScreen(anchorX, anchorY)

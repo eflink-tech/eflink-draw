@@ -120,7 +120,7 @@ function Editor({ id, block, seg }: { id: string; block: number; seg?: number })
   } else {
     const { x, y, w, h, angle } = el.props
     // 使用 textBlock 区域定位编辑框（而非整个图形包围盒）
-    const blockRect = evalTextBlockRect(el.textBlock[block]!, w, h)
+    const blockRect = evalTextBlockRect(el.textBlock[block]!, w, h, el.textPadding)
     anchorX = x + blockRect.x + blockRect.w / 2
     anchorY = y + blockRect.y + blockRect.h / 2
     worldW = blockRect.w

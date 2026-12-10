@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import type { ElementInstance } from '@/types'
-import { worldToLocalPoint, hitElementAtPoint, worldToScaled } from '../interaction'
+import type { ElementInstance, LinkerInstance } from '@/types'
+import { worldToLocalPoint, hitElementAtPoint, worldToScaled, getShapesByRange } from '../interaction'
 
 /** 构造测试用图形实例（仅填命中检测需要的字段） */
 function makeEl(
@@ -104,5 +104,47 @@ describe('worldToScaled', () => {
   it('加上视口平移后等于屏幕坐标', () => {
     const s = worldToScaled(100, 50, 2)
     expect({ x: s.x + 30, y: s.y + 40 }).toEqual({ x: 230, y: 140 })
+  })
+})
+
+describe('getShapesByRange（框选 = 完整落在框内才选中）', () => {
+  const big = makeEl({ id: 'big', props: { x: 0, y: 0, w: 400, h: 300 } })
+  const s1 = makeEl({ id: 's1', props: { x: 60, y: 60, w: 80, h: 40 } })
+  const s2 = makeEl({ id: 's2', props: { x: 60, y: 120, w: 80, h: 40 } })
+  const doc = (els: (ElementInstance | LinkerInstance)[]) =>
+    Object.fromEntries(els.map((e) => [e.id, e])) as Record<string, ElementInstance | LinkerInstance>
+  const pick = (rect: { x: number; y: number; w: number; h: number }) =>
+    getShapesByRange(doc([big, s1, s2]), rect).sort()
+
+  it('框住叠在大图形上的小图形 → 不带出底部大图形', () => {
+    expect(pick({ x: 50, y: 50, w: 100, h: 120 })).toEqual(['s1', 's2'])
+  })
+
+  it('框完整覆盖全部图形 → 三个都选中', () => {
+    expect(pick({ x: 0, y: 0, w: 400, h: 300 })).toEqual(['big', 's1', 's2'])
+  })
+
+  it('只压到大图形一角 → 不选中（旧相交检测会选中）', () => {
+    expect(pick({ x: -10, y: -10, w: 50, h: 50 })).toEqual([])
+  })
+
+  it('框与图形包围盒四边贴合（等号）→ 算完整在内', () => {
+    expect(pick({ x: 60, y: 60, w: 80, h: 40 })).toEqual(['s1'])
+  })
+
+  it('旋转图形按旋转后的包围盒判定', () => {
+    // 100×60 旋转 45°：包围盒 ≈ (93.43,73.43)-(206.57,186.57)，比未旋转的 (100,100)-(200,160) 大一圈
+    const rot = makeEl({ id: 'rot', props: { x: 100, y: 100, w: 100, h: 60, angle: Math.PI / 4 } })
+    const range = (rect: { x: number; y: number; w: number; h: number }) =>
+      getShapesByRange(doc([rot]), rect)
+    // 未旋转包围盒在内，但旋转后伸出的角出框 → 不选
+    expect(range({ x: 100, y: 80, w: 100, h: 100 })).toEqual([])
+    // 覆盖旋转后的包围盒 → 选中
+    expect(range({ x: 93, y: 73, w: 114, h: 114 })).toEqual(['rot'])
+  })
+
+  it('连线不参与框选', () => {
+    const linker = { ...makeEl({ id: 'l1', props: { x: 60, y: 60, w: 80, h: 40 } }), name: 'linker' } as unknown as LinkerInstance
+    expect(getShapesByRange(doc([linker, s1]), { x: 50, y: 50, w: 100, h: 120 })).toEqual(['s1'])
   })
 })

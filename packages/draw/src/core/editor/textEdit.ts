@@ -1,6 +1,6 @@
 // 文字编辑定位与命中
-// textBlock position 表达式求值 + 双击点反旋命中（pointInRect）。
-import type { ElementInstance, TextBlock } from '@/types'
+// textBlock position 表达式求值 + 内部边距内缩 + 双击点反旋命中（pointInRect）。
+import type { ElementInstance, TextBlock, TextPadding } from '@/types'
 import { evaluateExpression } from '@/core/utils/expression'
 import { worldToLocalPoint } from './interaction'
 
@@ -12,14 +12,47 @@ export interface BlockRect {
   h: number
 }
 
-/** 求值 textBlock 的 position 表达式 */
-export function evalTextBlockRect(tb: TextBlock, w: number, h: number): BlockRect {
+/** 两侧内缩：和不超过块尺寸，超出时按比例收敛（避免负宽高）；负值外扩原样保留 */
+function insetPair(start: number, end: number, size: number): [number, number] {
+  const sum = start + end
+  if (sum <= 0 || sum <= size) return [start, end]
+  const k = size / sum
+  return [start * k, end * k]
+}
+
+/** 按图形内部边距内缩块矩形（pad 缺省 = 原样返回） */
+export function insetBlockRect(r: BlockRect, pad?: Partial<TextPadding>): BlockRect {
+  const l = pad?.left ?? 0
+  const rr = pad?.right ?? 0
+  const t = pad?.top ?? 0
+  const b = pad?.bottom ?? 0
+  if (!l && !rr && !t && !b) return r
+  const [pl, pr] = insetPair(l, rr, r.w)
+  const [pt, pb] = insetPair(t, b, r.h)
   return {
-    x: evaluateExpression(tb.position.x, { w, h }),
-    y: evaluateExpression(tb.position.y, { w, h }),
-    w: evaluateExpression(tb.position.w, { w, h }),
-    h: evaluateExpression(tb.position.h, { w, h }),
+    x: r.x + pl,
+    y: r.y + pt,
+    w: Math.max(0, r.w - pl - pr),
+    h: Math.max(0, r.h - pt - pb),
   }
+}
+
+/** 求值 textBlock 的 position 表达式，并按图形内部边距内缩 */
+export function evalTextBlockRect(
+  tb: TextBlock,
+  w: number,
+  h: number,
+  pad?: Partial<TextPadding>,
+): BlockRect {
+  return insetBlockRect(
+    {
+      x: evaluateExpression(tb.position.x, { w, h }),
+      y: evaluateExpression(tb.position.y, { w, h }),
+      w: evaluateExpression(tb.position.w, { w, h }),
+      h: evaluateExpression(tb.position.h, { w, h }),
+    },
+    pad,
+  )
 }
 
 function pointInBlockRect(local: { x: number; y: number }, r: BlockRect): boolean {
@@ -31,7 +64,7 @@ function nearestTextBlockIndex(el: ElementInstance, local: { x: number; y: numbe
   let best = 0
   let bestDist = Infinity
   for (let i = 0; i < el.textBlock!.length; i++) {
-    const r = evalTextBlockRect(el.textBlock![i]!, el.props.w, el.props.h)
+    const r = evalTextBlockRect(el.textBlock![i]!, el.props.w, el.props.h, el.textPadding)
     const cx = r.x + r.w / 2
     const cy = r.y + r.h / 2
     const dist = (local.x - cx) ** 2 + (local.y - cy) ** 2
@@ -54,7 +87,7 @@ export function hitTextBlock(el: ElementInstance, wx: number, wy: number): numbe
   const local = worldToLocalPoint(el, wx, wy)
   if (!local) return -1
   for (let i = 0; i < el.textBlock.length; i++) {
-    const r = evalTextBlockRect(el.textBlock[i]!, el.props.w, el.props.h)
+    const r = evalTextBlockRect(el.textBlock[i]!, el.props.w, el.props.h, el.textPadding)
     if (pointInBlockRect(local, r)) return i
   }
   if (el.textBlock.length > 1) return nearestTextBlockIndex(el, local)

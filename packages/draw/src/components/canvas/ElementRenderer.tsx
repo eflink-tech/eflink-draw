@@ -846,7 +846,7 @@ export const ElementRenderer = memo(function ElementRenderer({
     e.target.setAbsolutePosition(stage.getPointerPosition()!)
 
     const st = useEditorStore.getState()
-    // 吸附到锚点/轮廓点（决定箭头驶入方向）
+    // 落点以鼠标位置为准（精确点中锚点才吸节点；贴边吸附轮廓点）
     const hitId = hitElementId(stage)
     const r = snapLinkerEndpoint({
       shapes: allShapes(),
@@ -855,10 +855,8 @@ export const ElementRenderer = memo(function ElementRenderer({
       worldY: pw.y,
       scale: st.viewport.scale,
       otherEnd: { id: from.id, x: from.x, y: from.y },
-      // 创建口径：落在图形上/贴近边线时吸附锚点（节点），不取任意轮廓点
-      preferAnchors: true,
     })
-    // 悬停图形显示锚点 / 吸附点大圆预览（旧 showAnchors + showLinkPoint）
+    // 悬停图形显示锚点 / 落点大圆预览（旧 showAnchors + showLinkPoint）
     st.setHoveredId(hitId)
     if (r.snapAnchor) {
       showEndpointPreview(r.snapAnchor.x, r.snapAnchor.y, st.viewport.scale)
@@ -1089,7 +1087,7 @@ export const ElementRenderer = memo(function ElementRenderer({
         <Group>
           {textBlock.map((tb, i) => {
             if (editingBlock === i) return null
-            const r = evalTextBlockRect(tb, w, h)
+            const r = evalTextBlockRect(tb, w, h, element.textPadding)
             return (
               <Rect
                 key={`tb-hit-${i}`}
@@ -1134,7 +1132,7 @@ export const ElementRenderer = memo(function ElementRenderer({
           editingBlock === 0 ? null : (
           // 单块：使用 evalTextBlockRect 定位（与多块逻辑一致）
           (() => {
-            const r = evalTextBlockRect(textBlock[0]!, w, h)
+            const r = evalTextBlockRect(textBlock[0]!, w, h, element.textPadding)
             const blockText = textBlock[0]!.text || ''
             if (fontStyle.orientation === 'vertical') {
               return (
@@ -1186,7 +1184,7 @@ export const ElementRenderer = memo(function ElementRenderer({
           <Group>
             {textBlock.map((tb, i) => {
               if (editingBlock === i) return null
-              const r = evalTextBlockRect(tb, w, h)
+              const r = evalTextBlockRect(tb, w, h, element.textPadding)
               const blockFont = { ...fontStyle, ...tb.fontStyle }
               const blockText = tb.text || ''
               if (!blockText) return null
@@ -1241,7 +1239,7 @@ export const ElementRenderer = memo(function ElementRenderer({
 
       {/* 代码块行号槽（视图态；编辑态由 TextEditorOverlay 内的行号槽接管） */}
       {isCodeBlockElement && textBlock?.[0] && editingBlock !== 0 && (() => {
-        const r = evalTextBlockRect(textBlock[0], w, h)
+        const r = evalTextBlockRect(textBlock[0], w, h, element.textPadding)
         const code = textBlock[0].text || ''
         const lineCount = Math.max(code.split('\n').length, 1)
         const dark = element.codeTheme === 'dark'

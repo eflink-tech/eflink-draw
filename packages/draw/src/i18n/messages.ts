@@ -262,6 +262,12 @@ const ROWS = {
   'draw.prop.alignTop': ['顶', 'Top', 'Arriba', 'Superior'],
   'draw.prop.alignMiddle': ['中', 'Middle', 'Medio', 'Centro'],
   'draw.prop.alignBottom': ['底', 'Bottom', 'Abajo', 'Inferior'],
+  'draw.prop.paddingTB': ['上/下边距', 'Top/Bottom', 'Sup./Inf.', 'Sup./Inf.'],
+  'draw.prop.paddingLR': ['左/右边距', 'Left/Right', 'Izq./Der.', 'Esq./Dir.'],
+  'draw.prop.padTop': ['上边距', 'Top padding', 'Relleno superior', 'Margem superior'],
+  'draw.prop.padBottom': ['下边距', 'Bottom padding', 'Relleno inferior', 'Margem inferior'],
+  'draw.prop.padLeft': ['左边距', 'Left padding', 'Relleno izquierdo', 'Margem esquerda'],
+  'draw.prop.padRight': ['右边距', 'Right padding', 'Relleno derecho', 'Margem direita'],
 
   // UML 关系 / 时序消息预设（连线属性面板下拉）
   'draw.link.association': ['关联', 'Association', 'Asociación', 'Associação'],

@@ -1,6 +1,6 @@
 // src/components/canvas/Canvas.tsx
 import { useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect } from 'react'
-import { Stage, Layer, Line } from 'react-konva'
+import { Stage, Layer, Path } from 'react-konva'
 import type Konva from 'konva'
 import { useEditorStore } from '@/store/editorStore'
 import { isLinker, type ElementInstance, type LinkerInstance } from '@/types'
@@ -354,13 +354,13 @@ export function Canvas() {
   )
 
   // 吸附线节点注册（UI 直操）
-  const snapVNode = useRef<Konva.Line | null>(null)
-  const snapHNode = useRef<Konva.Line | null>(null)
-  const snapVRef = useCallback((node: Konva.Line | null) => {
+  const snapVNode = useRef<Konva.Path | null>(null)
+  const snapHNode = useRef<Konva.Path | null>(null)
+  const snapVRef = useCallback((node: Konva.Path | null) => {
     snapVNode.current = node
     registerSnapLines(node, snapHNode.current)
   }, [])
-  const snapHRef = useCallback((node: Konva.Line | null) => {
+  const snapHRef = useCallback((node: Konva.Path | null) => {
     snapHNode.current = node
     registerSnapLines(snapVNode.current, node)
   }, [])
@@ -638,18 +638,20 @@ export function Canvas() {
 
         {/* Layer 4: UI 层 — 吸附线 + 连线草稿 + 面板拖拽创建预览 + 框选矩形 */}
         <Layer listening={false}>
-          <Line
+          <Path
             ref={snapVRef}
             stroke="#6EB1EB"
             strokeWidth={1}
             dash={[4, 3]}
+            fillEnabled={false}
             visible={false}
           />
-          <Line
+          <Path
             ref={snapHRef}
             stroke="#6EB1EB"
             strokeWidth={1}
             dash={[4, 3]}
+            fillEnabled={false}
             visible={false}
           />
           <LinkerDraftView />

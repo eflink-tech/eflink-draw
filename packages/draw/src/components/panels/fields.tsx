@@ -31,6 +31,8 @@ interface NumFieldProps {
   max?: number
   step?: number
   disabled?: boolean
+  /** 悬停提示（行标签把两侧合并成一个标签时，靠它区分每个输入框） */
+  title?: string
   /** Enter/blur 提交（外部值变化时重置显示） */
   onCommit: (v: number) => void
   /** 覆盖 input 的 className（默认 w-20 紧凑宽度，与面板分体按钮视觉对齐） */
@@ -50,6 +52,7 @@ export function NumField({
   max,
   step,
   disabled = false,
+  title,
   onCommit,
   className,
   live = false,
@@ -88,6 +91,7 @@ export function NumField({
       max={max}
       step={step}
       disabled={disabled}
+      title={title}
       onChange={(e) => {
         setText(e.target.value)
         // 实时模式：每次输入都尝试提交（用于字号等需要即时预览的场景）

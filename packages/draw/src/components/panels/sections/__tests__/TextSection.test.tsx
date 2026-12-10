@@ -44,3 +44,51 @@ describe('TextSection 文本方向', () => {
     updateSpy.mockRestore()
   })
 })
+
+describe('TextSection 内部边距', () => {
+  const padInput = (container: HTMLElement, tip: string): HTMLInputElement =>
+    container.querySelector(`input[title="${tip}"]`) as HTMLInputElement
+  /** elements 映射含连线联合类型 → 断言图形字段时收窄 */
+  const shapeOf = (id: string): ElementInstance =>
+    useEditorStore.getState().document.elements[id] as ElementInstance
+
+  it('输入上边距 → 写入 textPadding（其余边补 0）', () => {
+    const el = makeSelected()
+    const { container } = render(<TextSection first={el} />)
+    fireEvent.change(padInput(container, '上边距'), { target: { value: '8' } })
+    expect(shapeOf(el.id).textPadding).toEqual({
+      top: 8,
+      right: 0,
+      bottom: 0,
+      left: 0,
+    })
+  })
+
+  it('四边归零 → 清除 textPadding 字段（不留冗余数据）', () => {
+    const base = makeSelected()
+    useEditorStore.getState().updateElement(base.id, {
+      textPadding: { top: 10, right: 0, bottom: 0, left: 0 },
+    })
+    const el = shapeOf(base.id)
+    const { container } = render(<TextSection first={el} />)
+    fireEvent.change(padInput(container, '上边距'), { target: { value: '0' } })
+    expect(shapeOf(base.id).textPadding).toBeUndefined()
+  })
+
+  it('已有左/右边距时改上边距保留其余边', () => {
+    const base = makeSelected()
+    useEditorStore.getState().updateElement(base.id, {
+      textPadding: { top: 0, right: 6, bottom: 4, left: 2 },
+    })
+    const el = shapeOf(base.id)
+    const { container } = render(<TextSection first={el} />)
+    fireEvent.change(padInput(container, '上边距'), { target: { value: '12' } })
+    expect(shapeOf(base.id).textPadding).toEqual({
+      top: 12,
+      right: 6,
+      bottom: 4,
+      left: 2,
+    })
+    expect(padInput(container, '右边距').value).toBe('6')
+  })
+})

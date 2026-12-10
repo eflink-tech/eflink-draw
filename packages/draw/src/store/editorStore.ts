@@ -5,6 +5,7 @@ import {
   attachedLinkerIds,
   deleteElementsInDoc,
   moveElementsInDoc,
+  normalizeZIndex,
   resizeElementInDoc,
 } from '@/core/editor/documentOps'
 import { LINKER_FONT_DEFAULTS } from '@/core/editor/linker'
@@ -56,6 +57,11 @@ function commitAlign(
 /** 插入模板时与现有内容的间距 / 与页面边缘的最小留白 */
 const INSERT_GAP = 80
 const INSERT_PAGE_MARGIN = 40
+
+/** 新图形落点：置于当前最顶层（否则 zindex=0 会掉到已有图形下面） */
+function topZIndex(elements: DocumentData['elements']): number {
+  return Math.max(0, ...Object.values(elements).map((e) => e.props.zindex)) + 1
+}
 
 /** 元素集合包围盒（连线取端点与折点） */
 function boundsOf(elements: (ElementInstance | LinkerInstance)[]) {
@@ -213,7 +219,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   viewport: { x: 0, y: 0, scale: 1 },
 
   // 换文档必关编辑器：旧文档的编辑会话对新文档无意义（textEdit 必须指向当前文档内元素）
-  setDocument: (doc) => set({ document: doc, isDirty: false, textEdit: null }),
+  setDocument: (doc) =>
+    set({ document: { ...doc, elements: normalizeZIndex(doc.elements) }, isDirty: false, textEdit: null }),
 
   // ⌘S 保存：写 localStorage，成功后清除脏标记；失败保留 isDirty 提示未保存
   saveDocument: () => {
@@ -233,7 +240,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // 图标品类矢量数据定向预载，仅服务于左侧面板；渲染不依赖（元素自带 path）
     void preloadNetworkGroups(doc.meta?.iconGroups ?? [])
     set({
-      document: doc,
+      document: { ...doc, elements: normalizeZIndex(doc.elements) },
       selectedIds: new Set(),
       hoveredId: null,
       linkerDraft: null,
@@ -269,7 +276,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   newDocumentFromTemplate: (doc) => {
     // 模板文档自带全新 ID，直接接管；持久化与空白新建保持一致（刷新可恢复）
-    const next: DocumentData = { ...doc, elements: { ...doc.elements } }
+    const next: DocumentData = { ...doc, elements: normalizeZIndex(doc.elements) }
     historyManager.clear()
     saveDocumentToStorage(next)
     mirrorToRemote(next)
@@ -560,13 +567,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   addElement: (element) =>
     set((state) => {
-      historyManager.send('create', { elements: [JSON.parse(JSON.stringify(element))] })
+      const el: ElementInstance = {
+        ...element,
+        props: { ...element.props, zindex: topZIndex(state.document.elements) },
+      }
+      historyManager.send('create', { elements: [JSON.parse(JSON.stringify(el))] })
       return {
         document: {
           ...state.document,
           elements: {
             ...state.document.elements,
-            [element.id]: element,
+            [el.id]: el,
           },
         },
         isDirty: true,
