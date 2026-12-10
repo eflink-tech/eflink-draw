@@ -8,7 +8,7 @@ import type { ElementInstance } from '@/types'
 import { isLinker, rgbToCSS, DEFAULT_FONT_SIZE, TEXT_LINE_HEIGHT } from '@/types'
 import { traceActions } from '@/core/utils/pathActions'
 import { useEditorStore } from '@/store/editorStore'
-import { snapLine, type SnapResult } from '@/core/editor/alignment'
+import { snapLine, snapResizeRect, type Rect as SnapRect, type SnapResult } from '@/core/editor/alignment'
 import { makeShapeSceneFunc } from '@/core/editor/shapePaint'
 import {
   applyMemorizedLinkerStyle,
@@ -490,13 +490,27 @@ export const ElementRenderer = memo(function ElementRenderer({
       const s0 = resizeState.current
       const dx = (pp.x - s0.px) / st.viewport.scale
       const dy = (pp.y - s0.py) / st.viewport.scale
-      const { x: ex, y: ey, w: ew, h: eh } = computeResizeRect(
+      const keepRatio = e.evt.shiftKey
+      const free = computeResizeRect(
         { x: s0.ex, y: s0.ey, w: s0.ew, h: s0.eh },
         dx,
         dy,
         dir,
-        e.evt.shiftKey,
+        keepRatio,
       )
+      // 边吸附：对侧边是锚点不能动，只修正在移动的那条边。等比（Shift）时吸一边会破比例，
+      // 所以按住 Shift 就不吸也不画线。
+      const snapped: { rect: SnapRect; snap: SnapResult | null } = keepRatio
+        ? { rect: free, snap: null }
+        : snapResizeRect(
+            free,
+            dir,
+            [...st.selectedIds, element.id],
+            Object.values(st.document.elements).filter((el) => !isLinker(el)) as ElementInstance[],
+          )
+      const { x: ex, y: ey, w: ew, h: eh } = snapped.rect
+      if (snapped.snap) showSnapLines(snapped.snap, st.viewport.scale)
+      else clearSnapLines()
 
       const node = groupRef.current
       node?.offset({ x: ew / 2, y: eh / 2 })
@@ -523,6 +537,7 @@ export const ElementRenderer = memo(function ElementRenderer({
         directManipFrame.flush()
         unfreezeStaticScene()
         hideTip()
+        clearSnapLines()
         const st = useEditorStore.getState()
         const node = groupRef.current
         const shape = shapeRef.current

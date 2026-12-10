@@ -137,11 +137,109 @@ export function snapLine(
   return m
 }
 
+/** resize 手柄正在移动的边：手柄方向串含 l/r/t/b 即该边在动（对侧边锚定不动） */
+function movingEdgesOf(dir: string): {
+  left: boolean
+  right: boolean
+  top: boolean
+  bottom: boolean
+} {
+  return {
+    left: dir.includes('l'),
+    right: dir.includes('r'),
+    top: dir.includes('t'),
+    bottom: dir.includes('b'),
+  }
+}
+
+/** 阈值内最近的候选线（谁近吸谁；等距取先出现的） */
+function nearestLine(target: number, cands: number[], f: number): number | null {
+  let best: number | null = null
+  let bestDist = Infinity
+  for (const c of cands) {
+    const d = Math.abs(c - target)
+    if (d <= f && d < bestDist) {
+      best = c
+      bestDist = d
+    }
+  }
+  return best
+}
+
+/**
+ * resize（拖手柄调整尺寸）时的边吸附 + 参考线
+ *
+ * 与移动吸附的差别：resize 时对侧边是锚点，不能整体平移，所以只把**正在移动的那条边**
+ * 修正到候选线上（宽高随之变化，锚点不动）。
+ * 参考线也只收集这条移动边命中的位置——一条线对应一次真实吸附，不会出现"有线却不吸"。
+ * 八个手柄都不会同时动左右（或上下），故两条轴互不干扰。
+ *
+ * @param rect        live 矩形（computeResizeRect 的结果，已按 minSize 夹过）
+ * @param dir         手柄方向（tl/tr/br/bl/tm/bm/ml/mr）
+ * @param excludedIds 排除元素（选中集自身）
+ * @param minSize     吸附后不得小于此尺寸（与 resizeOps 同值，防止吸过头翻边）
+ */
+export function snapResizeRect(
+  rect: Rect,
+  dir: string,
+  excludedIds: string[],
+  elements: ElementInstance[],
+  minSize = 20,
+): { rect: Rect; snap: SnapResult } {
+  const f = SNAP_THRESHOLD
+  const e = movingEdgesOf(dir)
+  const out: Rect = { ...rect }
+  const snap: SnapResult = { v: null, h: null, hLines: [], vLines: [] }
+  // 正在移动的边（另一条竖边/横边是锚点，不参与）
+  const vTarget = e.left ? rect.x : e.right ? rect.x + rect.w : null
+  const hTarget = e.top ? rect.y : e.bottom ? rect.y + rect.h : null
+  const vHit: number[] = []
+  const hHit: number[] = []
+
+  for (let i = elements.length - 1; i >= 0; i--) {
+    const d = elements[i]
+    if (excludedIds.indexOf(d.id) >= 0 || d.parent) continue
+    const p = d.props
+    if (vTarget != null) {
+      for (const c of [p.x, p.x + p.w / 2, p.x + p.w]) if (near(c, vTarget, f)) vHit.push(c)
+    }
+    if (hTarget != null) {
+      for (const c of [p.y, p.y + p.h / 2, p.y + p.h]) if (near(c, hTarget, f)) hHit.push(c)
+    }
+  }
+
+  if (vTarget != null && vHit.length > 0) {
+    const c = nearestLine(vTarget, vHit, f)
+    if (c != null) {
+      // 左边在动 → 右下角保持不动；右边在动 → 左下角保持不动
+      const w = e.left ? rect.w + rect.x - c : c - rect.x
+      if (w >= minSize) {
+        if (e.left) out.x = c
+        out.w = w
+        snap.v = { type: e.left ? 'left' : 'right', x: c }
+        snap.vLines = sortUniq(vHit)
+      }
+    }
+  }
+  if (hTarget != null && hHit.length > 0) {
+    const c = nearestLine(hTarget, hHit, f)
+    if (c != null) {
+      const h = e.top ? rect.h + rect.y - c : c - rect.y
+      if (h >= minSize) {
+        if (e.top) out.y = c
+        out.h = h
+        snap.h = { type: e.top ? 'top' : 'bottom', y: c }
+        snap.hLines = sortUniq(hHit)
+      }
+    }
+  }
+  return { rect: out, snap }
+}
+
 /**
  * 连线自由端点吸附（移植自 snapLinkerLine）
  * 自由端靠近其他图形的边（2px）时吸附
- */
-export function snapLinkerLine(
+ */export function snapLinkerLine(
   o: number,
   p: number,
   elements: ElementInstance[],
