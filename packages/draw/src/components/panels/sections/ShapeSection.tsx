@@ -18,8 +18,7 @@ const SELECT_CLS = 'w-24 h-6 px-1.5 border border-[#ddd] rounded text-xs bg-whit
 export function FillSection({ first }: { first: ElementInstance }) {
   const { t } = useI18n()
   const fill = first.fillStyle
-  // 项目无渐变：gradient 回显为纯色（切换类型时 convertFillStyle 补默认值）
-  const fillType = fill.type === 'none' ? 'none' : 'solid'
+  const fillType = fill.type === 'solid' ? 'solid' : fill.type === 'gradient' ? 'gradient' : 'none'
 
   return (
     <Section title={t('draw.prop.section.fill')}>
@@ -28,26 +27,41 @@ export function FillSection({ first }: { first: ElementInstance }) {
           value={fillType}
           onChange={(e) =>
             applyShapePatch((el) => ({
-              fillStyle: convertFillStyle(el.fillStyle, e.target.value as 'none' | 'solid'),
+              fillStyle: convertFillStyle(el.fillStyle, e.target.value as 'none' | 'solid' | 'gradient'),
             }))
           }
           className={SELECT_CLS}
         >
           <option value="none">{t('draw.prop.none')}</option>
           <option value="solid">{t('draw.prop.solid')}</option>
+          <option value="gradient">{t('draw.prop.gradient')}</option>
         </select>
       </Row>
       <Row label={t('draw.prop.color')}>
         <ColorButton
-          value={fill.type === 'solid' ? fill.color ?? '255,255,255' : null}
+          value={fill.type === 'solid' ? fill.color ?? '255,255,255' : fill.type === 'gradient' ? fill.beginColor ?? '255,255,255' : null}
           disabled={fillType === 'none'}
           onSelect={(rgb) =>
-            applyShapePatch(() => ({
-              fillStyle: { type: 'solid', color: rgb ?? '255,255,255' },
-            }))
+            fill.type === 'gradient'
+              ? applyShapePatch((el) => ({ fillStyle: { ...el.fillStyle, beginColor: rgb ?? '255,255,255' } as typeof el.fillStyle }))
+              : applyShapePatch(() => ({
+                  fillStyle: { type: 'solid', color: rgb ?? '255,255,255' },
+                }))
           }
         />
       </Row>
+      {fillType === 'gradient' && (
+        <>
+          <Row label={t('draw.prop.endColor')}>
+            <ColorButton value={fill.endColor ?? '200,200,200'}
+              onSelect={(rgb) => applyShapePatch((el) => ({ fillStyle: { ...el.fillStyle, endColor: rgb ?? '200,200,200' } as typeof el.fillStyle }))} />
+          </Row>
+          <Row label={t('draw.prop.angle')}>
+            <NumField value={fill.angle ?? 0} min={0} max={360} step={5} live
+              onCommit={(v) => applyShapePatch((el) => ({ fillStyle: { ...el.fillStyle, angle: v } as typeof el.fillStyle }))} />
+          </Row>
+        </>
+      )}
       <Row label={t('draw.prop.opacity')}>
         <SliderField
           value={Math.round(first.shapeStyle.alpha * 100)}

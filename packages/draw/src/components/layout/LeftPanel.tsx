@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useUIStore, SHAPE_CATEGORIES } from '@/store/uiStore'
 import { shapeRegistry } from '@/core/schema/registry'
 import { NET_GROUPS, NET_VENDORS } from '@/core/schema/shapes/netIconManifest'
@@ -17,6 +17,7 @@ import { useEditorStore } from '@/store/editorStore'
 import { useI18n, type OfficeLocale } from '@eflink-tech/office-kit'
 import { translateTitle } from '@/i18n'
 import { startPanelDrag } from '@/core/editor/panelDrag'
+import { addCustomShape, customShapeFromSvg } from '@/core/editor/customShapes'
 import { ShapePreview } from '@/components/common/ShapePreview'
 import {
   // 基础
@@ -47,6 +48,7 @@ import type { LucideIcon } from 'lucide-react'
 
 /** 分类对应的图标映射 */
 const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  custom: Shapes,
   basic: Square,
   flow: GitBranch,
   bpmn: Workflow,
@@ -318,6 +320,8 @@ export function LeftPanel() {
   const tt = (title: string) => translateTitle(title, locale)
   const groupSuffix = useGroupSuffix(locale)
   const activeCategory = useUIStore((s) => s.activeCategory)
+  const [customRev, setCustomRev] = useState(0)
+  const svgInputRef = useRef<HTMLInputElement>(null)
   const setActiveCategory = useUIStore((s) => s.setActiveCategory)
   useUIStore((s) => s.netIconsRev) // 图标 chunk 注册完成后刷新面板缩略图
   const netIconPrefs = useUIStore((s) => s.netIconPrefs)
@@ -526,6 +530,30 @@ export function LeftPanel() {
           )}
         </div>
       </div>
+
+      {/* 自定义图形库：导入 SVG 后注册为可拖入画布的图形 */}
+      {activeCategory === 'custom' && (
+        <div data-rev={customRev} className="flex items-center gap-2 border-b border-[#eee] px-2 py-1.5">
+          <button className="flex items-center gap-1 rounded bg-[#eef5ff] px-2 py-1 text-[11px] text-[#2b7fff] hover:bg-[#dfeaff]"
+            onClick={() => svgInputRef.current?.click()}>
+            <Plus size={12} /> 导入 SVG
+          </button>
+          <span className="text-[10px] text-gray-400">支持 path / M L C Q Z</span>
+          <input ref={svgInputRef} type="file" accept=".svg,image/svg+xml" className="hidden"
+            onChange={async (e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (!f) return
+              try {
+                const name = f.name.replace(/\.svg$/i, '').slice(0, 30)
+                addCustomShape(customShapeFromSvg(await f.text(), name))
+                setCustomRev((v) => v + 1)
+              } catch (err) {
+                window.alert(err instanceof Error ? err.message : 'SVG 导入失败')
+              }
+            }} />
+        </div>
+      )}
 
       {/* 分类列表 */}
       <div className="flex-1 overflow-y-auto">

@@ -1,6 +1,6 @@
 // src/components/canvas/Canvas.tsx
 import { useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect } from 'react'
-import { Stage, Layer, Path } from 'react-konva'
+import { Stage, Layer, Path, Line } from 'react-konva'
 import type Konva from 'konva'
 import { useEditorStore } from '@/store/editorStore'
 import { isLinker, type ElementInstance, type LinkerInstance } from '@/types'
@@ -11,6 +11,8 @@ import { getContentWorldBounds, getScrollBounds, thumbPosFromVp, vpFromThumbPos 
 import { getDarkerColor, effectivePageSize } from '@/core/editor/grid'
 import { absToWorld, getShapesByRange, hitElementId } from '@/core/editor/interaction'
 import { createFrameScheduler, createPointerPanSession } from '@/core/editor/dragPerf'
+import { insertImageFile } from '@/core/editor/imageInsert'
+import { withLayerFlags } from '@/core/editor/docPages'
 import {
   beginFreeLinker,
   moveFreeLinker,
@@ -78,8 +80,12 @@ export function Canvas() {
     start: { x: number; y: number }
     current: { x: number; y: number }
   } | null>(null)
+  // 自由手绘草稿（世界坐标）
+  const [freehandPoints, setFreehandPoints] = useState<Array<{ x: number; y: number }>>([])
+  const freehandRef = useRef<Array<{ x: number; y: number }>>([])
 
   const viewport = useEditorStore((s) => s.viewport)
+  const hoveredId = useEditorStore((s) => s.hoveredId)
 
   // 平移/缩放同步：Konva 的重绘走 rAF（batchDraw），比 DOM 文字覆盖层晚一帧，
   // 平移时文字会先于形状移动（视觉晃动）。viewport 变化后在 layout effect 里
@@ -104,18 +110,30 @@ export function Canvas() {
       for (const entry of entries) {
         const { width, height } = entry.contentRect
         setStageSize({ width: Math.floor(width), height: Math.floor(height) })
-        // 首次测量容器尺寸时，将页面居中
+        // 首次测量容器尺寸时定位视口：有内容优先对准内容，空白文档才居中整页
         if (!hasCenteredRef.current) {
           hasCenteredRef.current = true
-          const pageSize = effectivePageSize(useEditorStore.getState().document.page)
-          const vp = useEditorStore.getState().viewport
+          const st = useEditorStore.getState()
+          const pageSize = effectivePageSize(st.document.page)
+          const vp = st.viewport
           if (vp.x === 0 && vp.y === 0 && vp.scale === 1) {
-            const scaledPageW = pageSize.width * vp.scale
-            const scaledPageH = pageSize.height * vp.scale
-            useEditorStore.getState().updateViewport({
-              x: Math.round((width - scaledPageW) / 2),
-              y: Math.round((height - scaledPageH) / 2),
-            })
+            // 打开/刷新恢复的文档若内容在页面上部，按整页居中会落在视口外，看起来像空白
+            if (Object.keys(st.document.elements).length > 0) {
+              const b = getContentWorldBounds(st.document.elements)
+              const cx = (b.minX + b.maxX) / 2
+              const cy = (b.minY + b.maxY) / 2
+              st.updateViewport({
+                x: Math.round(width / 2 - cx * vp.scale),
+                y: Math.round(height / 2 - cy * vp.scale),
+              })
+            } else {
+              const scaledPageW = pageSize.width * vp.scale
+              const scaledPageH = pageSize.height * vp.scale
+              st.updateViewport({
+                x: Math.round((width - scaledPageW) / 2),
+                y: Math.round((height - scaledPageH) / 2),
+              })
+            }
           }
         }
       }
@@ -127,6 +145,16 @@ export function Canvas() {
   // 拖拽平移相关处理（Stage 不使用 draggable，改用原生鼠标事件）
   const handleStageMouseDown = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
+      // 手绘工具：从按下点开始收集轨迹
+      if (currentTool === 'freehand') {
+        const stage = stageRef.current
+        const pp = stage?.getPointerPosition()
+        if (!stage || !pp) return
+        const world = absToWorld(stage, pp)
+        freehandRef.current = [world]
+        setFreehandPoints([world])
+        return
+      }
       // 连线工具：自由连线拖拽（最前置分支，命中图形/空白均从 mousedown 起画线）
       if (currentTool === 'linker') {
         const stage = stageRef.current
@@ -192,6 +220,12 @@ export function Canvas() {
         // konva 10 的 id() 对未设 id 的节点返回空串而非 undefined，故用 || 而非 ?? 兜底
         const id = target.id() || (target.attrs.elementId as string | undefined) || ''
         const st = useEditorStore.getState()
+        // Ctrl/⌘ + 点击：按元素链接跳转（链接优先于多选修饰键）
+        if ((e.evt.ctrlKey || e.evt.metaKey) && !e.evt.shiftKey) {
+          const hit = st.document.elements[id]
+          const linked = hit && !isLinker(hit) ? hit.link : ''
+          if (linked) { window.open(linked, '_blank', 'noopener'); return }
+        }
         // 格式刷模式：点击图形应用样式（从 getState 实时读取，避免 useCallback 闭包过期）
         if (st.brushData) {
           st.applyBrush([id])
@@ -231,6 +265,17 @@ export function Canvas() {
   const handleStageMouseMove = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = stageRef.current
+      // 手绘：采样轨迹（屏幕 2px 阈值去重）
+      if (currentTool === 'freehand' && stage && freehandRef.current.length > 0) {
+        const pp = stage.getPointerPosition()
+        if (!pp) return
+        const world = absToWorld(stage, pp)
+        const last = freehandRef.current[freehandRef.current.length - 1]!
+        if ((world.x - last.x) ** 2 + (world.y - last.y) ** 2 < (2 / viewport.scale) ** 2) return
+        freehandRef.current = [...freehandRef.current, world]
+        setFreehandPoints(freehandRef.current)
+        return
+      }
       // 连线工具：实时更新自由连线 to 端
       if (currentTool === 'linker' && isFreeLinkerDragging() && stage) {
         const pp = stage.getPointerPosition()
@@ -270,6 +315,37 @@ export function Canvas() {
 
   const handleStageMouseUp = useCallback(
     (e?: Konva.KonvaEventObject<MouseEvent>) => {
+      // 手绘结束：把轨迹转为自由路径图形
+      if (currentTool === 'freehand') {
+        const pts = freehandRef.current
+        freehandRef.current = []
+        setFreehandPoints([])
+        if (pts.length >= 2) {
+          const minX = Math.min(...pts.map((p) => p.x))
+          const minY = Math.min(...pts.map((p) => p.y))
+          const maxX = Math.max(...pts.map((p) => p.x))
+          const maxY = Math.max(...pts.map((p) => p.y))
+          const el = shapeRegistry.createElement('rectangle', minX, minY)!
+          el.name = 'freehand'
+          el.title = '手绘'
+          el.props = {
+            ...el.props, x: minX, y: minY,
+            w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY),
+            zindex: Math.max(0, ...Object.values(useEditorStore.getState().document.elements).map((x) => x.props.zindex)) + 1,
+          }
+          el.path = [[
+            { action: 'move', x: pts[0]!.x - minX, y: pts[0]!.y - minY },
+            ...pts.slice(1).map((p) => ({ action: 'line' as const, x: p.x - minX, y: p.y - minY })),
+          ]]
+          el.fillStyle = { type: 'none' }
+          el.lineStyle = { ...el.lineStyle, lineColor: '50,50,50', lineWidth: 2 }
+          el.textBlock = []
+          el.layerId = useEditorStore.getState().layers[0]?.id
+          useEditorStore.getState().addElement(el)
+        }
+        useEditorStore.getState().setTool('select')
+        return
+      }
       // 连线工具：结束自由连线拖拽（mouseup / mouseleave 均提交）
       if (currentTool === 'linker' && isFreeLinkerDragging()) {
         endFreeLinker()
@@ -336,21 +412,26 @@ export function Canvas() {
   const bgColor = page.backgroundColor === 'transparent' ? '255,255,255' : page.backgroundColor
   const workspaceColor = rgbToCSS(getDarkerColor(bgColor))
 
-  // 可见元素列表（按 zindex 升序）
+  // 可见元素列表（按 zindex 升序；隐藏图层剔除、锁定图层置为只读）
+  const layers = useEditorStore((s) => s.layers)
   const visibleElements = useMemo(
     () =>
       Object.values(doc.elements)
-        .filter((el) => !isLinker(el))
-        .sort((a, b) => (a as ElementInstance).props.zindex - (b as ElementInstance).props.zindex),
-    [doc.elements],
+        .filter((el): el is ElementInstance => !isLinker(el))
+        .map((el) => withLayerFlags(el, layers))
+        .filter((el): el is ElementInstance => el != null)
+        .sort((a, b) => a.props.zindex - b.props.zindex),
+    [doc.elements, layers],
   )
 
   const visibleLinkers = useMemo(
     () =>
       Object.values(doc.elements)
         .filter(isLinker)
-        .sort((a, b) => a.props.zindex - b.props.zindex) as LinkerInstance[],
-    [doc.elements],
+        .map((el) => withLayerFlags(el, layers))
+        .filter((el): el is LinkerInstance => el != null)
+        .sort((a, b) => a.props.zindex - b.props.zindex),
+    [doc.elements, layers],
   )
 
   // 吸附线节点注册（UI 直操）
@@ -578,6 +659,23 @@ export function Canvas() {
 
   useEffect(() => () => pointerPan.current.cancel(), [])
 
+  // 粘贴图片：Ctrl/⌘+V，落点为当前视口中心
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const file = [...(e.clipboardData?.items ?? [])]
+        .find((item) => item.type.startsWith('image/'))
+        ?.getAsFile()
+      if (!file) return
+      const stage = stageRef.current
+      const pp = stage?.getPointerPosition()
+      const world = stage && pp ? absToWorld(stage, pp) : null
+      e.preventDefault()
+      void insertImageFile(file, world?.x, world?.y)
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [])
+
   // 容器光标：空格按下时显示 grab，拖拽中显示 grabbing
   const containerCursor = scrollDrag
     ? 'grabbing'
@@ -587,7 +685,7 @@ export function Canvas() {
         ? 'crosshair'
         : currentTool === 'text'
           ? 'text'
-          : currentTool === 'linker'
+          : currentTool === 'freehand' || currentTool === 'linker'
             ? 'crosshair'
             : currentTool === 'hand'
               ? 'grab'
@@ -600,6 +698,15 @@ export function Canvas() {
       style={{
         backgroundColor: workspaceColor,
         cursor: containerCursor,
+      }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
+      onDrop={(e) => {
+        const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'))
+        if (!file) return
+        e.preventDefault()
+        const stage = stageRef.current
+        const world = stage ? absToWorld(stage, { x: e.clientX - stage.container().getBoundingClientRect().left, y: e.clientY - stage.container().getBoundingClientRect().top }) : null
+        void insertImageFile(file, world?.x, world?.y)
       }}
     >
       <Stage
@@ -654,6 +761,9 @@ export function Canvas() {
             fillEnabled={false}
             visible={false}
           />
+          {freehandPoints.length >= 2 && (
+            <Line points={freehandPoints.flatMap((p) => [p.x, p.y])} stroke="#333" strokeWidth={2} lineCap="round" lineJoin="round" />
+          )}
           <LinkerDraftView />
           <CreatingShapeView />
           <MarqueeSelection
@@ -674,6 +784,20 @@ export function Canvas() {
         className="absolute pointer-events-none z-10 rounded border border-gray-300 bg-white px-1.5 py-0.5 text-xs text-gray-700 shadow-sm"
         style={{ display: 'none' }}
       />
+
+      {/* 元素悬浮提示（数据属性面板配置） */}
+      {(() => {
+        const el = hoveredId ? doc.elements[hoveredId] : null
+        if (!el?.tooltip || isLinker(el)) return null
+        const left = viewport.x + (el.props.x + el.props.w / 2) * viewport.scale
+        const top = viewport.y + el.props.y * viewport.scale
+        return (
+          <div className="pointer-events-none absolute z-30 max-w-[240px] rounded border border-[#ddd] bg-white px-2 py-1 text-[11px] text-[#444] shadow-md"
+            style={{ left, top: top - 26 }}>
+            {el.tooltip}
+          </div>
+        )
+      })()}
 
       <TextDisplayOverlay />
       <TextEditorOverlay />

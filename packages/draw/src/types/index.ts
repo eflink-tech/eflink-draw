@@ -169,11 +169,42 @@ export interface ShapeDefinition {
 // 运行时元素实例
 // ═══════════════════════════════════════════
 
+/** 图层定义：元素通过 layerId 归属；图层顺序即数组顺序（前 = 底） */
+export interface LayerRecord {
+  id: string
+  name: string
+  visible: boolean
+  locked: boolean
+}
+
+/** 多页文档中的一页（当前活动页始终同步在 DocumentData.page / elements 上） */
+export interface PageRecord {
+  id: string
+  name: string
+  page: PageConfig
+  elements: Record<string, ElementInstance | LinkerInstance>
+  layers: LayerRecord[]
+}
+
 export interface ElementInstance {
   id: string
   name: string
   title: string
   category: string
+  /** 所属图层 id；缺省视为默认图层 */
+  layerId?: string
+  /** 图片元素的数据源（dataURL / blob URL / http URL）；name='image' 时有效 */
+  imageSrc?: string
+  /** 图片填充模式：contain 完整显示 / cover 裁切铺满 / stretch 拉伸 */
+  imageMode?: 'contain' | 'cover' | 'stretch'
+  /** 水平/垂直翻转（绘制时围绕元素中心） */
+  flipX?: boolean
+  flipY?: boolean
+  /** 悬浮提示（导出 XML/HTML 时保留，画布 hover 展示） */
+  tooltip?: string
+  /** 标签（用于检索/分类，逗号分隔亦可） */
+  tags?: string[]
+
   group: string
   groupName: string | null
   locked: boolean
@@ -259,6 +290,12 @@ export interface LinkerTextOffset {
 export interface LinkerInstance {
   id: string
   name: 'linker'
+  /** 所属图层 id；缺省视为默认图层 */
+  layerId?: string
+  /** 悬浮提示 */
+  tooltip?: string
+  /** 标签 */
+  tags?: string[]
   /** id 为 null 表示自由端点（未吸附到图形锚点）；junction 表示附着在另一条连线上 */
   from: { id: string | null; x: number; y: number; angle: number; junction?: LinkerJunction }
   to: { id: string | null; x: number; y: number; angle: number; junction?: LinkerJunction }
@@ -324,6 +361,26 @@ export interface DocumentData {
   page: PageConfig
   elements: Record<string, ElementInstance | LinkerInstance>
   meta?: DocumentMeta
+  /** 多页数据；旧文档缺省时视为单页（page + elements 即当前页） */
+  pages?: PageRecord[]
+  /** 当前激活页 id；与 pages 配套 */
+  activePageId?: string
+}
+
+/** 新建默认图层（每页至少一层） */
+export function createDefaultLayer(name = '图层 1'): LayerRecord {
+  return { id: `layer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name, visible: true, locked: false }
+}
+
+/** 由当前 page/elements 生成页记录 */
+export function createPageRecord(page: PageConfig, elements: DocumentData['elements'], name?: string, layers?: LayerRecord[]): PageRecord {
+  return {
+    id: `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: name ?? page.title ?? DEFAULT_PAGE_TITLE,
+    page: JSON.parse(JSON.stringify(page)) as PageConfig,
+    elements: JSON.parse(JSON.stringify(elements)) as DocumentData['elements'],
+    layers: layers?.length ? JSON.parse(JSON.stringify(layers)) as LayerRecord[] : [createDefaultLayer()],
+  }
 }
 
 /**

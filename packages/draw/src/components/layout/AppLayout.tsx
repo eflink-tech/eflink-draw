@@ -6,6 +6,7 @@ import { useUIStore } from '@/store/uiStore'
 import { RightToolbar } from './RightToolbar'
 import { ContextMenu } from '@/components/menus/ContextMenu'
 import { useContextMenu } from '@/components/menus/useContextMenu'
+import { PageTabs } from './PageTabs'
 
 interface AppLayoutProps {
   topBar: ReactNode
@@ -57,6 +58,8 @@ export function AppLayout({ topBar, leftPanel, canvas, rightPanel, bottomBar, ai
     <div className={rootClass}>
       {/* 顶部栏 */}
       {topBar}
+      {/* 页面标签（仅多页时显示） */}
+      <PageTabs />
 
       {/* 中间区域 */}
       <div className="relative flex flex-1 overflow-hidden">

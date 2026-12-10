@@ -1,6 +1,7 @@
 /** @eflink-tech/draw 对外导出面：编辑器组件 + store + 持久化辅助 */
 // 图形定义注册（形状 schema 侧-effects）必须先于组件执行
 import './core/schema/shapes'
+import { registerSavedCustomShapes } from './core/editor/customShapes'
 // 顶栏/菜单栏样式来自 office-kit：宿主只引入 dist/styles.css，必须在此显式引入才会打进产物
 import '@eflink-tech/office-kit/styles.css'
 import './styles.css'
@@ -8,6 +9,7 @@ import './styles.css'
 import { migrateLegacyLocalStorage } from './storage/legacy'
 
 migrateLegacyLocalStorage()
+registerSavedCustomShapes()
 
 // 组件
 export { DrawEditor } from './DrawEditor'

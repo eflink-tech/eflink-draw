@@ -8,8 +8,17 @@ import { isSwimlane, resolveTarget } from './swimlane'
 
 /**
  */
-export function convertFillStyle(cur: FillStyle, type: 'none' | 'solid'): FillStyle {
+export function convertFillStyle(cur: FillStyle, type: 'none' | 'solid' | 'gradient'): FillStyle {
   if (type === 'none') return { type: 'none' }
+  if (type === 'gradient') {
+    return {
+      type: 'gradient',
+      gradientType: cur.gradientType ?? 'linear',
+      beginColor: cur.beginColor ?? (cur.type === 'solid' ? cur.color : undefined) ?? '255,255,255',
+      endColor: cur.endColor ?? '200,200,200',
+      angle: cur.angle ?? 0,
+    }
+  }
   if (cur.type === 'solid' && cur.color) return { type: 'solid', color: cur.color }
   return { type: 'solid', color: '255,255,255' }
 }

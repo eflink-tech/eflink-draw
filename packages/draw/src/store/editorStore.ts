@@ -1,6 +1,11 @@
 import { create } from 'zustand'
-import type { DocumentData, ElementInstance, LinkerDraft, LinkerInstance, PageConfig } from '@/types'
-import { createEmptyDocument, isLinker } from '@/types'
+import type {
+  DocumentData, ElementInstance, LayerRecord, LinkerDraft, LinkerInstance, PageConfig, PageRecord,
+} from '@/types'
+import {
+  createDefaultLayer, createDefaultPageConfig, createEmptyDocument, createPageRecord, DEFAULT_PAGE_TITLE, isLinker,
+} from '@/types'
+import { collectDocument, pagesOf, syncActivePage, withLayerFlags } from '@/core/editor/docPages'
 import {
   attachedLinkerIds,
   deleteElementsInDoc,
@@ -97,6 +102,12 @@ interface Viewport {
 interface EditorState {
   /** 当前文档数据 */
   document: DocumentData
+  /** 多页列表（活动页与 document.page/elements 保持同步） */
+  pages: PageRecord[]
+  /** 当前活动页 id */
+  activePageId: string
+  /** 当前页的图层列表（顺序：前 = 底） */
+  layers: LayerRecord[]
   /** 选中的元素 ID 集合（含图形与连线） */
   selectedIds: Set<string>
   /** 鼠标悬停的元素 ID */
@@ -115,7 +126,7 @@ interface EditorState {
   /** 剪贴板（复制时存入，粘贴时读取） */
   clipboard: ClipboardData | null
   /** 当前工具 */
-  currentTool: 'select' | 'hand' | 'text' | 'linker'
+  currentTool: 'select' | 'hand' | 'text' | 'linker' | 'freehand'
   /** 文档是否被修改（未保存） */
   isDirty: boolean
   /** 视口状态 */
@@ -125,6 +136,24 @@ interface EditorState {
   setDocument: (doc: DocumentData) => void
   /** ⌘S 保存：写 localStorage，成功后清除脏标记；失败返回 false */
   saveDocument: () => boolean
+
+  // 多页
+  switchPage: (id: string) => void
+  addPage: () => void
+  duplicatePage: (id: string) => void
+  renamePage: (id: string, name: string) => void
+  deletePage: (id: string) => void
+  movePage: (id: string, delta: number) => void
+
+  // 图层
+  addLayer: () => void
+  renameLayer: (id: string, name: string) => void
+  toggleLayerVisible: (id: string) => void
+  toggleLayerLock: (id: string) => void
+  removeLayer: (id: string) => void
+  moveLayer: (id: string, delta: number) => void
+  assignSelectionToLayer: (id: string) => void
+
   /** 启动恢复：载入文档并清空历史栈、复位全部编辑态（不复用 setDocument） */
   loadDocument: (doc: DocumentData) => void
   /** 新建空白文档：清历史、复位编辑态、落盘覆盖自动保存 */
@@ -202,8 +231,37 @@ interface EditorState {
   cancelBrush: () => void
 }
 
+/** 从文档推导多页/图层启动状态（旧文档自动包一层单页） */
+function docBootState(doc: DocumentData) {
+  const pages = pagesOf(doc)
+  const activePageId = doc.activePageId && pages.some((p) => p.id === doc.activePageId)
+    ? doc.activePageId
+    : pages[0]!.id
+  const active = pages.find((p) => p.id === activePageId) ?? pages[0]!
+  return {
+    document: { ...doc, page: active.page, elements: active.elements },
+    pages,
+    activePageId,
+    layers: active.layers?.length ? active.layers : [createDefaultLayer()],
+  }
+}
+
+/** 换页/换文档时复位编辑态，避免选区/草稿指向旧元素 */
+const resetEditState = {
+  selectedIds: new Set<string>(),
+  hoveredId: null,
+  linkerDraft: null,
+  textEdit: null,
+  activeTarget: null,
+  creatingShape: null,
+  seqDraft: null,
+  clipboard: null,
+  currentTool: 'select' as const,
+  brushData: null,
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
-  document: createEmptyDocument(),
+  ...docBootState(createEmptyDocument()),
   selectedIds: new Set(),
   hoveredId: null,
   linkerDraft: null,
@@ -219,15 +277,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   viewport: { x: 0, y: 0, scale: 1 },
 
   // 换文档必关编辑器：旧文档的编辑会话对新文档无意义（textEdit 必须指向当前文档内元素）
-  setDocument: (doc) =>
-    set({ document: { ...doc, elements: normalizeZIndex(doc.elements) }, isDirty: false, textEdit: null }),
+  setDocument: (doc) => {
+    const boot = docBootState(doc)
+    set({
+      ...boot,
+      document: { ...boot.document, elements: normalizeZIndex(boot.document.elements) },
+      isDirty: false,
+      textEdit: null,
+    })
+  },
 
   // ⌘S 保存：写 localStorage，成功后清除脏标记；失败保留 isDirty 提示未保存
   saveDocument: () => {
-    const ok = saveDocumentToStorage(get().document)
+    const state = get()
+    const full = collectDocument(state.document, state.activePageId, state.layers)
+    const ok = saveDocumentToStorage(full)
     if (ok) {
-      set({ isDirty: false })
-      mirrorToRemote(get().document)
+      set({ document: full, isDirty: false })
+      mirrorToRemote(full)
     }
     return ok
   },
@@ -239,61 +306,214 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     historyManager.clear()
     // 图标品类矢量数据定向预载，仅服务于左侧面板；渲染不依赖（元素自带 path）
     void preloadNetworkGroups(doc.meta?.iconGroups ?? [])
-    set({
-      document: { ...doc, elements: normalizeZIndex(doc.elements) },
-      selectedIds: new Set(),
-      hoveredId: null,
-      linkerDraft: null,
-      textEdit: null,
-      activeTarget: null,
-      creatingShape: null,
-      clipboard: null,
-      currentTool: 'select',
-      brushData: null,
-      isDirty: false,
-    })
+    const boot = docBootState(doc)
+    const next: DocumentData = { ...boot.document, elements: normalizeZIndex(boot.document.elements) }
+    // 导入/版本恢复属于整份接管，必须立即落盘；否则 isDirty=false 会让自动保存跳过，刷新即丢失
+    saveDocumentToStorage(next)
+    mirrorToRemote(next)
+    set({ ...boot, document: next, ...resetEditState, isDirty: false })
   },
 
   newDocument: () => {
     const doc = createEmptyDocument()
+    const boot = docBootState(doc)
     historyManager.clear()
-    saveDocumentToStorage(doc)
-    mirrorToRemote(doc)
-    set({
-      document: doc,
-      selectedIds: new Set(),
-      hoveredId: null,
-      linkerDraft: null,
-      textEdit: null,
-      activeTarget: null,
-      creatingShape: null,
-      clipboard: null,
-      currentTool: 'select',
-      brushData: null,
-      isDirty: false,
-    })
+    saveDocumentToStorage(boot.document)
+    mirrorToRemote(boot.document)
+    set({ ...boot, ...resetEditState, isDirty: false })
   },
 
   newDocumentFromTemplate: (doc) => {
     // 模板文档自带全新 ID，直接接管；持久化与空白新建保持一致（刷新可恢复）
-    const next: DocumentData = { ...doc, elements: normalizeZIndex(doc.elements) }
+    const boot = docBootState(doc)
+    const next: DocumentData = { ...boot.document, elements: normalizeZIndex(boot.document.elements) }
     historyManager.clear()
     saveDocumentToStorage(next)
     mirrorToRemote(next)
+    set({ ...boot, document: next, ...resetEditState, isDirty: false })
+  },
+
+  // ── 多页 ──────────────────────────────
+  switchPage: (id) => {
+    const s = get()
+    if (id === s.activePageId || !s.pages.some((p) => p.id === id)) return
+    const pages = syncActivePage(s.pages, s.activePageId, s.document.page, s.document.elements, s.layers, s.document.page.title)
+    const target = pages.find((p) => p.id === id)!
+    historyManager.clear()
     set({
-      document: next,
-      selectedIds: new Set(),
-      hoveredId: null,
-      linkerDraft: null,
-      textEdit: null,
-      activeTarget: null,
-      creatingShape: null,
-      clipboard: null,
-      currentTool: 'select',
-      brushData: null,
-      isDirty: false,
+      pages,
+      activePageId: id,
+      document: { ...s.document, page: target.page, elements: target.elements },
+      layers: target.layers?.length ? target.layers : [createDefaultLayer()],
+      ...resetEditState,
+      isDirty: true,
     })
   },
+
+  addPage: () => {
+    const s = get()
+    const pages = syncActivePage(s.pages, s.activePageId, s.document.page, s.document.elements, s.layers, s.document.page.title)
+    const page = createDefaultPageConfig({ title: `页面 ${pages.length + 1}` })
+    const layers = [createDefaultLayer()]
+    const record: PageRecord = createPageRecord(page, {}, `页面 ${pages.length + 1}`, layers)
+    const all = [...pages, record]
+    historyManager.clear()
+    set({
+      pages: all,
+      activePageId: record.id,
+      document: { ...s.document, page, elements: {} },
+      layers,
+      ...resetEditState,
+      isDirty: true,
+    })
+  },
+
+  duplicatePage: (id) => {
+    const s = get()
+    const pages = syncActivePage(s.pages, s.activePageId, s.document.page, s.document.elements, s.layers, s.document.page.title)
+    const base = pages.find((p) => p.id === id)!
+    const copy: PageRecord = {
+      ...JSON.parse(JSON.stringify(base)),
+      id: `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${base.name} 副本`,
+      page: { ...base.page, title: `${base.page.title ?? DEFAULT_PAGE_TITLE} 副本` },
+    }
+    // 副本元素换发新 ID，连线的端点引用同步重映射
+    const idMap: Record<string, string> = {}
+    for (const el of Object.values(copy.elements)) {
+      const old = el.id
+      el.id = `el-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      idMap[old] = el.id
+    }
+    for (const el of Object.values(copy.elements)) {
+      if (!isLinker(el)) continue
+      if (el.from.id) el.from.id = idMap[el.from.id] ?? null
+      if (el.to.id) el.to.id = idMap[el.to.id] ?? null
+    }
+    const all = [...pages, copy]
+    historyManager.clear()
+    set({
+      pages: all,
+      activePageId: copy.id,
+      document: { ...s.document, page: copy.page, elements: copy.elements },
+      layers: copy.layers,
+      ...resetEditState,
+      isDirty: true,
+    })
+  },
+
+  renamePage: (id, name) => {
+    const s = get()
+    set({
+      pages: s.pages.map((p) => (p.id === id ? { ...p, name } : p)),
+      document: id === s.activePageId ? { ...s.document, page: { ...s.document.page, title: name } } : s.document,
+      isDirty: true,
+    })
+  },
+
+  deletePage: (id) => {
+    const s = get()
+    if (s.pages.length <= 1) return
+    const pages = syncActivePage(s.pages, s.activePageId, s.document.page, s.document.elements, s.layers, s.document.page.title)
+    const all = pages.filter((p) => p.id !== id)
+    if (all.length === pages.length) return
+    historyManager.clear()
+    if (id === s.activePageId) {
+      const target = all[0]!
+      set({
+        pages: all,
+        activePageId: target.id,
+        document: { ...s.document, page: target.page, elements: target.elements },
+        layers: target.layers,
+        ...resetEditState,
+        isDirty: true,
+      })
+    } else {
+      set({ pages: all, isDirty: true })
+    }
+  },
+
+  movePage: (id, delta) => {
+    const s = get()
+    const pages = syncActivePage(s.pages, s.activePageId, s.document.page, s.document.elements, s.layers, s.document.page.title)
+    const from = pages.findIndex((p) => p.id === id)
+    const to = from + delta
+    if (from < 0 || to < 0 || to >= pages.length) return
+    const next = [...pages]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved!)
+    set({ pages: next, isDirty: true })
+  },
+
+  // ── 图层 ──────────────────────────────
+  addLayer: () => {
+    const s = get()
+    const layer = createDefaultLayer(`图层 ${s.layers.length + 1}`)
+    set({ layers: [...s.layers, layer], isDirty: true })
+  },
+
+  renameLayer: (id, name) => {
+    const s = get()
+    set({ layers: s.layers.map((l) => (l.id === id ? { ...l, name } : l)), isDirty: true })
+  },
+
+  toggleLayerVisible: (id) => {
+    const s = get()
+    set({
+      layers: s.layers.map((l) => (l.id === id ? { ...l, visible: !l.visible } : l)),
+      selectedIds: new Set(),
+      isDirty: true,
+    })
+  },
+
+  toggleLayerLock: (id) => {
+    const s = get()
+    set({ layers: s.layers.map((l) => (l.id === id ? { ...l, locked: !l.locked } : l)), isDirty: true })
+  },
+
+  removeLayer: (id) => {
+    const s = get()
+    if (s.layers.length <= 1) return
+    const layer = s.layers.find((l) => l.id === id)
+    if (!layer) return
+    const fallback = s.layers.find((l) => l.id !== id)!.id
+    const elements = { ...s.document.elements }
+    for (const el of Object.values(elements)) {
+      if ((el.layerId ?? s.layers[0]?.id) !== id) continue
+      // 删除图层时保留其内容，移到最底层图层，避免误删数据
+      elements[el.id] = { ...el, layerId: fallback }
+    }
+    set({ layers: s.layers.filter((l) => l.id !== id), document: { ...s.document, elements }, isDirty: true })
+  },
+
+  moveLayer: (id, delta) => {
+    const s = get()
+    const from = s.layers.findIndex((l) => l.id === id)
+    const to = from + delta
+    if (from < 0 || to < 0 || to >= s.layers.length) return
+    const next = [...s.layers]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved!)
+    set({ layers: next, isDirty: true })
+  },
+
+  assignSelectionToLayer: (id) => {
+    const s = get()
+    if (s.selectedIds.size === 0) return
+    const elements = { ...s.document.elements }
+    const old: Array<ElementInstance | LinkerInstance> = []
+    const updates: Array<ElementInstance | LinkerInstance> = []
+    for (const sid of s.selectedIds) {
+      const el = elements[sid]
+      if (!el || (el.layerId ?? s.layers[0]?.id) === id) continue
+      old.push(JSON.parse(JSON.stringify(el)))
+      elements[sid] = { ...el, layerId: id }
+      updates.push(elements[sid]!)
+    }
+    if (old.length > 0) historyManager.send('update', { shapes: old, updates })
+    set({ document: { ...s.document, elements }, isDirty: true })
+  },
+
 
   insertDocument: (doc) =>
     set((state) => {
@@ -878,9 +1098,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   getVisibleElements: () => {
     const { elements } = get().document
-    return Object.values(elements).filter(
-      (el) => el.name === 'linker' || (el as ElementInstance).attribute?.visible !== false,
-    )
+    const layers = get().layers
+    return Object.values(elements)
+      .map((el) => withLayerFlags(el, layers))
+      .filter((el): el is ElementInstance | LinkerInstance => el != null)
   },
 
   // 撤销重做实现

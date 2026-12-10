@@ -21,6 +21,7 @@ import { createEmptyDocument, type DocumentData } from '@/types'
 import { DRAW_MESSAGES } from '@/i18n/messages'
 import { setDrawLocale, drawT } from '@/i18n/runtime'
 import { builtinEditorBrand, type EditorBrandId } from '@/brand'
+import { startAutoSave } from '@/core/editor/autosave'
 import type { OfficeHeaderBrand } from '@eflink-tech/office-kit'
 
 /** 品牌区配置：顶栏左上角的 logo 与产品名 */
@@ -127,7 +128,11 @@ function DrawEditorInner({
       },
     }
     bridgeRoot.__eflinkEditorBridge = bridgeRoot.__doculumaEditorBridge
+
+    // 防抖自动保存：编辑中每 1.5s 空闲即落盘，每 60s 滚动留存一个版本快照
+    const releaseAutoSave = startAutoSave()
     return () => {
+      releaseAutoSave()
       delete bridgeRoot.__doculumaEditorBridge
       delete bridgeRoot.__eflinkEditorBridge
     }

@@ -32,6 +32,7 @@ const netChildrenOf = (panel: string) =>
 
 /** 预定义的图形分类 */
 export const SHAPE_CATEGORIES: ShapeCategory[] = [
+  { id: 'custom', name: '我的图形', icon: 'Shapes' },
   { id: 'basic', name: '基础图形', icon: 'Square' },
   { id: 'flow', name: '流程图', icon: 'GitBranch' },
   {

@@ -598,6 +598,7 @@ export const SHAPE_TITLE_I18N: Record<string, TitleTriple> = {
   '黑色维恩圆': ['Black Venn circle', 'Círculo de Venn negro', 'Círculo de Venn preto'],
   '黑色背景': ['Black background', 'Fondo negro', 'Fundo preto'],
   // 图形库分类与二级分组
+  '我的图形': ['My shapes', 'Mis formas', 'Minhas formas'],
   '基础图形': ['Basic shapes', 'Formas básicas', 'Formas básicas'],
   '流程图': ['Flowchart', 'Diagrama de flujo', 'Fluxograma'],
   '泳池/泳道': ['Pools & swimlanes', 'Piscinas y carriles', 'Piscinas e raias'],

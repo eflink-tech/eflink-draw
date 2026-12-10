@@ -8,6 +8,8 @@ import { FillSection, LineSection, ShadowSection } from '@/components/panels/sec
 import { MetricSection } from '@/components/panels/sections/MetricSection'
 import { TextSection } from '@/components/panels/sections/TextSection'
 import { PageSection } from '@/components/panels/sections/PageSection'
+import { LayerSection } from '@/components/panels/sections/LayerSection'
+import { DataSection } from '@/components/panels/sections/DataSection'
 
 export function RightPanel() {
   const { t } = useI18n()
@@ -35,6 +37,7 @@ export function RightPanel() {
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
+        <LayerSection />
         {first == null ? (
           /* 无选中 — 页面设置 */
           <PageSection />
@@ -60,6 +63,7 @@ export function RightPanel() {
             <ShadowSection first={first} />
           </>
         )}
+        {first != null && <DataSection first={first} />}
       </div>
     </div>
   )

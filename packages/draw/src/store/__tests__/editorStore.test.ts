@@ -5,6 +5,7 @@ import type { ElementInstance, LinkerInstance, ResizeDirection } from '@/types'
 import { createLinkerInstance } from '@/core/editor/linker'
 import { cursorPointAt } from '@/core/editor/linkerCursor'
 import { shapeRegistry } from '@/core/schema/registry'
+import { loadDocumentFromStorage } from '@/core/editor/persistence'
 import '@/core/schema/shapes'
 
 describe('editorStore', () => {
@@ -29,6 +30,18 @@ describe('editorStore', () => {
     const doc = createEmptyDocument('测试')
     useEditorStore.getState().setDocument(doc)
     expect(useEditorStore.getState().document.page.title).toBe('测试')
+  })
+
+  it('loadDocument 立即落盘：导入/版本恢复后刷新不丢失', () => {
+    localStorage.clear()
+    const doc = createEmptyDocument('导入文档')
+    doc.elements['el-a'] = createTestElement('el-a')
+    useEditorStore.getState().loadDocument(doc)
+    // isDirty=false 会让防抖自动保存跳过，因此必须由 loadDocument 自身写入存储
+    expect(useEditorStore.getState().isDirty).toBe(false)
+    const stored = loadDocumentFromStorage()
+    expect(stored?.page.title).toBe('导入文档')
+    expect(Object.keys(stored?.elements ?? {})).toContain('el-a')
   })
 
   it('selectElement 单选', () => {

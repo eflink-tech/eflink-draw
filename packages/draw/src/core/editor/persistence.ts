@@ -5,8 +5,19 @@ import type { DocumentData } from '@/types'
 /** localStorage 存储键（v1 为当前格式版本；旧键 efdraw:document:v1 由 storage/legacy 一次性迁移） */
 export const STORAGE_KEY = 'doculuma:draw:document:v1'
 
-/** 存储格式版本号 */
-const STORAGE_VERSION = 1
+/** 存储格式版本号（v2 支持多页/图层，v1 单页文档自动迁移） */
+const STORAGE_VERSION = 2
+
+/** 历史快照存储键：自动/手动保存时滚动保留最近若干版本 */
+export const SNAPSHOT_KEY = 'doculuma:draw:snapshots:v1'
+const SNAPSHOT_LIMIT = 12
+
+export interface DocumentSnapshot {
+  at: number
+  doc: DocumentData
+  /** manual = 用户主动保存；auto = 自动保存 */
+  kind: 'manual' | 'auto'
+}
 
 /**
  * 嵌入式编辑器（如 Markdown 预览里的侧车文档弹窗）只做内存编辑：
@@ -75,11 +86,45 @@ export function loadDocumentFromStorage(): DocumentData | null {
     const parsed: unknown = JSON.parse(raw)
     if (typeof parsed !== 'object' || parsed === null) return null
     const stored = parsed as Record<string, unknown>
-    if (stored.version !== STORAGE_VERSION) return null
+    if (stored.version !== 1 && stored.version !== STORAGE_VERSION) return null
     if (!isDocumentData(stored.doc)) return null
     return stored.doc as DocumentData
   } catch {
     return null
+  }
+}
+
+/** 读取版本快照（最近在前） */
+export function loadSnapshots(): DocumentSnapshot[] {
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed)
+      ? parsed.filter((s): s is DocumentSnapshot =>
+          !!s && typeof s.at === 'number' && isDocumentData(s.doc))
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** 追加版本快照，超出上限滚动丢弃最旧版本 */
+export function appendSnapshot(doc: DocumentData, kind: DocumentSnapshot['kind']): DocumentSnapshot[] {
+  try {
+    const next = [{ at: Date.now(), doc: JSON.parse(JSON.stringify(doc)), kind }, ...loadSnapshots()].slice(0, SNAPSHOT_LIMIT)
+    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(next))
+    return next
+  } catch {
+    return loadSnapshots()
+  }
+}
+
+/** 清空版本快照 */
+export function clearSnapshots(): void {
+  try {
+    localStorage.removeItem(SNAPSHOT_KEY)
+  } catch {
+    /* ignore */
   }
 }
 

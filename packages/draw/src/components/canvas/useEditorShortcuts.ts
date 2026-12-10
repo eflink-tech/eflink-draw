@@ -117,6 +117,9 @@ export function useEditorShortcuts(refs: ShortcutRefs): void {
           } else {
             st.toggleFontStyle('bold')
           }
+        } else if (e.key === 'f' || e.key === 'F') {
+          e.preventDefault()
+          window.dispatchEvent(new CustomEvent('doculuma:draw:find'))
         } else if (e.key === 'g' || e.key === 'G') {
           e.preventDefault()
           const st = useEditorStore.getState()
@@ -225,6 +228,11 @@ export function useEditorShortcuts(refs: ShortcutRefs): void {
         if (e.key === 'l' || e.key === 'L') {
           const st = useEditorStore.getState()
           st.setTool(st.currentTool === 'linker' ? 'select' : 'linker')
+          return
+        }
+        if (e.key === 'p' || e.key === 'P') {
+          const st = useEditorStore.getState()
+          st.setTool(st.currentTool === 'freehand' ? 'select' : 'freehand')
           return
         }
       }

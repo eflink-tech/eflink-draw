@@ -6,9 +6,9 @@ import {
   AlignStartHorizontal, AlignStartVertical, AlignVerticalSpaceBetween,
   ArrowDownToLine, ArrowLeftRight, ArrowUpDown, ArrowUpToLine,
   Bold, BringToFront, ClipboardPaste, Copy, CopyPlus, Download, Expand,
-  FilePlus2, Group, Image, ImagePlus, Italic, Keyboard, LayoutTemplate, Link2,
-  Lock, Maximize, MessageCircle, MousePointerSquareDashed, PanelLeft, Pencil,
-  Paintbrush as FormatBrush, Redo2, Scissors, SendToBack, Share2, SlidersHorizontal, Scaling,
+  FilePlus2, Group, History, Image, ImagePlus, Italic, Keyboard, LayoutTemplate, Link2, Network, Search,
+  Circle, LayoutGrid, Lock, Maximize, MessageCircle, MousePointerSquareDashed, PanelLeft, Pencil,
+  Paintbrush as FormatBrush, Redo2, Scissors, SendToBack, Share2, Shapes, SlidersHorizontal, Scaling,
   Sparkles, Spline, Trash2, Type, Undo2, Ungroup, Unlock, Upload, Underline, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { OfficeHeader, useI18n, type OfficeHeaderBrand, type OfficeMenu } from '@eflink-tech/office-kit'
@@ -25,9 +25,16 @@ import { applyFontPatch } from '@/core/editor/styleOps'
 import { isLinker, type ArrowStyle, type ElementInstance, type LinkerInstance } from '@/types'
 import { PromptDialog } from '@/components/common/PromptDialog'
 import { TemplatePickerDialog } from '@/components/templates/TemplatePickerDialog'
-import { ExportImage, EXPORT_EVENT } from '@/components/export/ExportImage'
+import { ExportImage } from '@/components/export/ExportImage'
 import { HotkeyDialog } from '@/components/common/HotkeyDialog'
-import { parseDocumentFile, buildExportFileNameEfd, serializeDocumentFile, triggerDownload } from '@/core/editor/fileOps'
+import { insertImageFile } from '@/core/editor/imageInsert'
+import { ImportDialog } from '@/components/io/ImportDialog'
+import { ExportDialog } from '@/components/io/ExportDialog'
+import { VersionHistoryDialog } from '@/components/io/VersionHistoryDialog'
+import { appendSnapshot } from '@/core/editor/persistence'
+import { applyUserAutoLayout as applyAutoLayout } from '@/core/editor/userAutoLayout'
+import { FindReplaceDialog } from '@/components/io/FindReplaceDialog'
+import { ReplaceShapeDialog } from '@/components/io/ReplaceShapeDialog'
 import { applyLayerAction } from '@/core/editor/layerAction'
 import { getLinkerPoints } from '@/core/editor/linker'
 import { makeStoreRectGetter } from '@/core/editor/interaction'
@@ -587,25 +594,19 @@ export function TopBar({ branding }: { branding?: OfficeHeaderBrand | false } = 
   const [renameOpen, setRenameOpen] = useState(false)
   const [hotkeyOpen, setHotkeyOpen] = useState(false)
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [findOpen, setFindOpen] = useState(false)
+  const [replaceShapeOpen, setReplaceShapeOpen] = useState(false)
+  const imageInputRef = useRef<HTMLInputElement>(null)
 
-  const handleImportFile = (file: File | undefined) => {
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      const doc = parseDocumentFile(String(reader.result ?? ''))
-      if (doc) useEditorStore.getState().loadDocument(doc)
-    }
-    reader.readAsText(file)
-  }
-
-  const handleExport = () => {
-    const st = useEditorStore.getState()
-    const keep = [...st.selectedIds]
-    st.clearSelection()
-    st.setHoveredId(null)
-    window.dispatchEvent(new CustomEvent(EXPORT_EVENT, { detail: { keepSelection: keep } }))
-  }
+  // ⌘F 由画布快捷键广播，统一在此打开查找弹窗
+  useEffect(() => {
+    const onFind = () => setFindOpen(true)
+    window.addEventListener('doculuma:draw:find', onFind)
+    return () => window.removeEventListener('doculuma:draw:find', onFind)
+  }, [])
   const uiVisible = useUIStore((s) => s.leftPanelVisible)
   const uiVisibleRight = useUIStore((s) => s.rightPanelVisible)
   // 视图菜单「显示 AI 助手」勾选态仍在使用（开关入口已移至右侧竖排工具栏）
@@ -643,30 +644,29 @@ export function TopBar({ branding }: { branding?: OfficeHeaderBrand | false } = 
           { key: 'template', label: t('draw.file.fromTemplate'), icon: <LayoutTemplate size={16} />, onSelect: () => setTemplatePickerOpen(true) },
           {
             key: 'import',
-            label: t('draw.file.import'),
+            label: t('draw.file.importDialog'),
             icon: <Upload size={16} />,
-            onSelect: () => {
-              if (fileInputRef.current) fileInputRef.current.accept = '.efd.json,.json'
-              fileInputRef.current?.click()
-            },
+            onSelect: () => setImportOpen(true),
           },
           {
             key: 'download',
             label: t('draw.file.download'),
             icon: <Download size={16} />,
-            onSelect: () => {
-              const st = useEditorStore.getState()
-              const json = serializeDocumentFile(st.document)
-              const blob = new Blob([json], { type: 'application/json' })
-              const url = URL.createObjectURL(blob)
-              const filename = buildExportFileNameEfd(st.document.page.title ?? '')
-              triggerDownload(url, filename)
-              // 延迟释放，避免极慢设备下载尚未启动时 URL 失效
-              setTimeout(() => URL.revokeObjectURL(url), 1000)
-            },
+            onSelect: () => setExportOpen(true),
           },
         ],
-        [{ key: 'png', label: t('draw.file.downloadPng'), icon: <Image size={16} />, onSelect: handleExport }],
+        [
+          { key: 'export', label: t('draw.file.exportDialog'), icon: <Image size={16} />, onSelect: () => setExportOpen(true) },
+          {
+            key: 'saveVersion', label: t('draw.file.saveVersion'), icon: <Download size={16} />,
+            onSelect: () => {
+              const s = useEditorStore.getState()
+              s.saveDocument()
+              appendSnapshot(s.document, 'manual')
+            },
+          },
+          { key: 'history', label: t('draw.file.history'), icon: <History size={16} />, onSelect: () => setHistoryOpen(true) },
+        ],
       ],
     },
     {
@@ -688,6 +688,7 @@ export function TopBar({ branding }: { branding?: OfficeHeaderBrand | false } = 
           { key: 'selectAll', label: t('action.selectAll'), icon: <MousePointerSquareDashed size={16} />, shortcut: shortcutText('A'), onSelect: () => useEditorStore.getState().selectIds(Object.keys(useEditorStore.getState().document.elements), 'replace') },
           { key: 'delete', label: t('action.delete'), icon: <Trash2 size={16} />, shortcut: '⌦', disabled: selectedIds.size === 0, onSelect: () => useEditorStore.getState().deleteElements([...useEditorStore.getState().selectedIds]) },
         ],
+        [{ key: 'find', label: t('draw.action.findReplace'), icon: <Search size={16} />, shortcut: shortcutText('F'), onSelect: () => setFindOpen(true) }],
       ],
     },
     {
@@ -719,7 +720,14 @@ export function TopBar({ branding }: { branding?: OfficeHeaderBrand | false } = 
         [
           { key: 'text', label: t('draw.insert.text'), icon: <Type size={16} />, shortcut: 'T', onSelect: () => { const s = useEditorStore.getState(); s.setTool(s.currentTool === 'text' ? 'select' : 'text') } },
           { key: 'linker', label: t('draw.insert.linker'), icon: <Spline size={16} />, shortcut: 'L', onSelect: () => { const s = useEditorStore.getState(); s.setTool(s.currentTool === 'linker' ? 'select' : 'linker') } },
-          { key: 'image', label: t('draw.insert.image'), icon: <ImagePlus size={16} />, shortcut: 'I', disabled: true },
+          { key: 'image', label: t('draw.action.insertImage'), icon: <ImagePlus size={16} />, shortcut: 'I', onSelect: () => imageInputRef.current?.click() },
+          {
+            key: 'freehand', label: t('draw.action.freehand'), icon: <Pencil size={16} />, shortcut: 'P',
+            onSelect: () => {
+              const s = useEditorStore.getState()
+              s.setTool(s.currentTool === 'freehand' ? 'select' : 'freehand')
+            },
+          },
         ],
       ],
     },
@@ -777,6 +785,16 @@ export function TopBar({ branding }: { branding?: OfficeHeaderBrand | false } = 
             ],
           },
           {
+            key: 'autoLayout',
+            label: t('draw.action.autoLayout'),
+            icon: <Network size={16} />,
+            children: [[
+              { key: 'layoutLayer', label: t('draw.layout.layer'), icon: <Network size={16} />, onSelect: () => applyAutoLayout('layer') },
+              { key: 'layoutGrid', label: t('draw.layout.grid'), icon: <LayoutGrid size={16} />, onSelect: () => applyAutoLayout('grid') },
+              { key: 'layoutCircle', label: t('draw.layout.circle'), icon: <Circle size={16} />, onSelect: () => applyAutoLayout('circle') },
+            ]],
+          },
+          {
             key: 'matchSize',
             label: t('draw.arrange.matchSize'),
             icon: <Scaling size={16} />,
@@ -792,6 +810,7 @@ export function TopBar({ branding }: { branding?: OfficeHeaderBrand | false } = 
         [
           { key: 'lock', label: t('draw.arrange.lock'), icon: <Lock size={16} />, shortcut: shortcutText('L'), disabled: !canArrange, onSelect: handleLock },
           { key: 'unlock', label: t('draw.arrange.unlock'), icon: <Unlock size={16} />, shortcut: shortcutText('L', true), disabled: !canArrange, onSelect: handleUnlock },
+          { key: 'replaceShape', label: t('draw.action.replaceShape'), icon: <Shapes size={16} />, disabled: firstSelected == null, onSelect: () => setReplaceShapeOpen(true) },
         ],
         [
           { key: 'group', label: t('draw.arrange.group'), icon: <Group size={16} />, shortcut: shortcutText('G'), disabled: arrangeEligible < 2, onSelect: () => useEditorStore.getState().groupSelected() },
@@ -1052,14 +1071,6 @@ export function TopBar({ branding }: { branding?: OfficeHeaderBrand | false } = 
         />
       </div>
 
-      {/* 文件导入隐藏输入 */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".efd.json,.json,application/json"
-        className="hidden"
-        onChange={(e) => { handleImportFile(e.target.files?.[0]); e.target.value = '' }}
-      />
       {/* 重命名浮层 */}
       {renameOpen && (
         <PromptDialog
@@ -1072,11 +1083,19 @@ export function TopBar({ branding }: { branding?: OfficeHeaderBrand | false } = 
           onCancel={() => setRenameOpen(false)}
         />
       )}
+      {/* 图片文件选择（插入/拖拽/粘贴共用同一落库入口） */}
+      <input ref={imageInputRef} type="file" accept="image/*" className="hidden"
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) void insertImageFile(f); e.target.value = '' }} />
       {/* 离屏导出（监听 doculuma:draw:export） */}
       <ExportImage />
       {hotkeyOpen && <HotkeyDialog onClose={() => setHotkeyOpen(false)} />}
       {templatePickerOpen && <TemplatePickerDialog onClose={() => setTemplatePickerOpen(false)} />}
       <ShareDialog open={shareOpen} doc={shareDoc} onClose={closeShare} />
+      {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
+      {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}
+      {historyOpen && <VersionHistoryDialog onClose={() => setHistoryOpen(false)} />}
+      {findOpen && <FindReplaceDialog onClose={() => setFindOpen(false)} />}
+      {replaceShapeOpen && <ReplaceShapeDialog onClose={() => setReplaceShapeOpen(false)} />}
     </div>
   )
 }

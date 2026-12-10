@@ -37,7 +37,7 @@ describe('saveDocumentToStorage / loadDocumentFromStorage', () => {
   })
 
   it('版本不匹配返回 null', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 2, doc: createEmptyDocument() }))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 999, doc: createEmptyDocument() }))
     expect(loadDocumentFromStorage()).toBeNull()
   })
 
